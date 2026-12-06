@@ -299,6 +299,7 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
 
     final cancelledOrders = ordersProvider.currentShiftCancelledOrders;
     final cancelledCount = cancelledOrders.length;
+    final cancelledTotal = cancelledOrders.fold(0.0, (sum, o) => sum + o.total);
 
     // 1. Calculate Purchases / Materials Cost for shift date
     final reportDate = firstInvoiceTime.length >= 10 ? firstInvoiceTime.substring(0, 10) : DateTime.now().toIso8601String().substring(0, 10);
@@ -332,7 +333,11 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
       customRows.add(['الفواتير والعمليات المسترجعة', '$refundedCount فاتورة', '-${refundedTotal.toStringAsFixed(0)} $currencySym']);
     }
     if (cancelledCount > 0) {
-      customRows.add(['الفواتير والعمليات الملغية', '$cancelledCount فاتورة', 'ملغاة']);
+      customRows.add([
+        'الفواتير والعمليات الملغية',
+        '$cancelledCount فاتورة',
+        '${cancelledTotal.toStringAsFixed(0)} $currencySym',
+      ]);
     }
 
     final lastClosed = ordersProvider.lastClosedTimestamp;
