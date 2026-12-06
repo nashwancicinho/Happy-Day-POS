@@ -19,6 +19,7 @@ class LocalServerService extends ChangeNotifier {
   int _port = 8080;
   String? _serverIp;
   final List<WebSocket> _connectedClients = [];
+  final Map<String, int> _clientUserIdByIp = {};
   VoidCallback? _onTableOrderUpdated;
 
   bool get isRunning => _isRunning;
@@ -76,6 +77,7 @@ class LocalServerService extends ChangeNotifier {
         await client.close();
       }
       _connectedClients.clear();
+      _clientUserIdByIp.clear();
       await _server?.close(force: true);
       _server = null;
       _isRunning = false;
@@ -123,11 +125,11 @@ class LocalServerService extends ChangeNotifier {
           'port': _port,
         });
       } else if (request.method == 'GET' && path == '/api/users') {
-        await _handleGetUsers(request.response);
+        await _handleGetUsers(request);
       } else if (request.method == 'POST' && path == '/api/auth/login') {
         await _handleUserLogin(request);
       } else if (request.method == 'GET' && path == '/api/tables') {
-        await _handleGetTables(request.response);
+        await _handleGetTables(request);
       } else if (request.method == 'GET' && path == '/api/categories') {
         await _handleGetCategories(request.response);
       } else if (request.method == 'GET' && path == '/api/products') {
@@ -145,7 +147,7 @@ class LocalServerService extends ChangeNotifier {
       } else if (request.method == 'POST' && path == '/api/orders/cancel') {
         await _handleCancelTableOrder(request);
       } else if (request.method == 'GET' && path == '/api/sync/full') {
-        await _handleFullSync(request.response);
+        await _handleFullSync(request);
       } else {
         await _jsonResponse(request.response, {'error': 'Endpoint not found'}, statusCode: 404);
       }
@@ -162,18 +164,22 @@ class LocalServerService extends ChangeNotifier {
     await response.close();
   }
 
-  Future<void> _handleGetUsers(HttpResponse response) async {
+  Future<void> _handleGetUsers(HttpRequest request) async {
+    final clientIp = request.connectionInfo?.remoteAddress.address;
+    if (clientIp != null) {
+      _clientUserIdByIp.remove(clientIp);
+    }
     final db = await DatabaseHelper.instance.database;
     final users = await db.query('users', columns: ['id', 'username', 'role'], where: 'is_active = 1');
-    await _jsonResponse(response, {'success': true, 'data': users});
+    await _jsonResponse(request.response, {'success': true, 'data': users});
   }
 
   Future<void> _handleUserLogin(HttpRequest request) async {
     final content = await utf8.decoder.bind(request).join();
     final data = jsonDecode(content) as Map<String, dynamic>;
 
-    final username = data['username'] as String? ?? '';
-    final password = data['password'] as String? ?? '';
+    final username = (data['username'] as String? ?? '').trim();
+    final password = (data['password'] as String? ?? '').trim();
 
     final db = await DatabaseHelper.instance.database;
     final maps = await db.query(
@@ -184,12 +190,19 @@ class LocalServerService extends ChangeNotifier {
 
     if (maps.isNotEmpty) {
       final user = maps.first;
+      final userId = (user['id'] as num?)?.toInt();
+      final clientIp = request.connectionInfo?.remoteAddress.address;
+      if (userId != null && clientIp != null && clientIp.isNotEmpty) {
+        _clientUserIdByIp[clientIp] = userId;
+      }
+      final allowedTableIds = _parseAllowedTableIds(user['allowed_table_ids']);
       await _jsonResponse(request.response, {
         'success': true,
         'user': {
-          'id': user['id'],
+          'id': userId ?? user['id'],
           'username': user['username'],
           'role': user['role'],
+          'allowed_table_ids': allowedTableIds,
         }
       });
     } else {
@@ -200,9 +213,72 @@ class LocalServerService extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleGetTables(HttpResponse response) async {
+  List<int>? _parseAllowedTableIds(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is List) {
+      return raw.map((e) => int.tryParse(e.toString())).whereType<int>().toList();
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded
+              .map((e) => int.tryParse(e.toString()))
+              .whereType<int>()
+              .toList();
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  int? _resolveRequestUserId(HttpRequest request) {
+    final queryUserId = int.tryParse(request.uri.queryParameters['user_id'] ?? '');
+    if (queryUserId != null) return queryUserId;
+
+    final headerUserId = int.tryParse(request.headers.value('x-user-id') ?? '');
+    if (headerUserId != null) return headerUserId;
+
+    final clientIp = request.connectionInfo?.remoteAddress.address;
+    if (clientIp != null) {
+      return _clientUserIdByIp[clientIp];
+    }
+    return null;
+  }
+
+  Future<List<Map<String, Object?>>> _filterTablesForRequest(
+    dynamic db,
+    HttpRequest request,
+    List<Map<String, Object?>> tables,
+  ) async {
+    final userId = _resolveRequestUserId(request);
+    if (userId == null) return tables;
+
+    final userRows = await db.query(
+      'users',
+      columns: ['role', 'allowed_table_ids'],
+      where: 'id = ? AND is_active = 1',
+      whereArgs: [userId],
+    );
+    if (userRows.isEmpty) return tables;
+
+    final role = userRows.first['role'] as String?;
+    final isManager = role == 'مدير' || role == 'مالك البرنامج';
+    if (isManager) return tables;
+
+    final allowedTableIds = _parseAllowedTableIds(userRows.first['allowed_table_ids']);
+    if (allowedTableIds == null) return tables;
+
+    final allowedSet = allowedTableIds.toSet();
+    return tables
+        .where((t) => allowedSet.contains((t['id'] as num?)?.toInt() ?? -1))
+        .toList();
+  }
+
+  Future<void> _handleGetTables(HttpRequest request) async {
     final db = await DatabaseHelper.instance.database;
-    final tables = await db.rawQuery('''
+
+    final allTables = await db.rawQuery('''
       SELECT t.*, 
         CASE 
           WHEN t.status = 1 THEN COALESCE((
@@ -217,7 +293,9 @@ class LocalServerService extends ChangeNotifier {
       FROM restaurant_tables t
       ORDER BY t.sort_order ASC, t.id ASC
     ''');
-    await _jsonResponse(response, {'success': true, 'data': tables});
+
+    final tables = await _filterTablesForRequest(db, request, allTables);
+    await _jsonResponse(request.response, {'success': true, 'data': tables});
   }
 
   Future<void> _handleGetCategories(HttpResponse response) async {
@@ -232,11 +310,11 @@ class LocalServerService extends ChangeNotifier {
     await _jsonResponse(response, {'success': true, 'data': products});
   }
 
-  Future<void> _handleFullSync(HttpResponse response) async {
+  Future<void> _handleFullSync(HttpRequest request) async {
     final db = await DatabaseHelper.instance.database;
     final categories = await db.query('categories', orderBy: 'id ASC');
     final products = await db.query('products', orderBy: 'id ASC');
-    final tables = await db.rawQuery('''
+    final allTables = await db.rawQuery('''
       SELECT t.*, 
         CASE 
           WHEN t.status = 1 THEN COALESCE((
@@ -251,9 +329,10 @@ class LocalServerService extends ChangeNotifier {
       FROM restaurant_tables t
       ORDER BY t.sort_order ASC, t.id ASC
     ''');
+    final tables = await _filterTablesForRequest(db, request, allTables);
     final settingsMap = await SettingsRepository().getAllSettings();
 
-    await _jsonResponse(response, {
+    await _jsonResponse(request.response, {
       'success': true,
       'timestamp': DateTime.now().toIso8601String(),
       'data': {
@@ -375,6 +454,7 @@ class LocalServerService extends ChangeNotifier {
         final heldOrder = OrderModel(
           id: orderId,
           tableId: tableId,
+          cashierName: waiterName,
           orderType: 'DINE_IN',
           total: combinedTotal,
           status: 'OPEN',

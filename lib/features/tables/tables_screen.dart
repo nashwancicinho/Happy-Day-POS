@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/top_notification.dart';
 import '../../models/restaurant_floor.dart';
 import '../../models/restaurant_table.dart';
+import '../auth/auth_provider.dart';
 import '../cashier/cashier_screen.dart';
 import '../orders/orders_provider.dart';
 import '../settings/settings_provider.dart';
@@ -1001,16 +1002,38 @@ class _TablesScreenState extends State<TablesScreen> {
   @override
   Widget build(BuildContext context) {
     final tablesProvider = context.watch<TablesProvider>();
+    final authProvider = context.watch<AuthProvider>();
     final settings = context.watch<SettingsProvider>();
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isEng = settings.isEnglish;
     final showPriceOnTable = settings.showPriceOnTable;
     final currencySym = settings.currencySymbol;
     final tableCardSize = settings.tablesCardSize;
-    final floors = tablesProvider.floors;
-    final selectedFloorId = tablesProvider.selectedFloorId;
-    final currentFloor = tablesProvider.currentFloor;
-    final tables = tablesProvider.tablesForCurrentFloor;
+    final allFloors = tablesProvider.floors;
+    final hasTableRestriction = !authProvider.isManager && authProvider.currentUser?.allowedTableIds != null;
+    final floors = hasTableRestriction
+        ? allFloors
+            .where((f) => f.id != null && tablesProvider.tablesForFloor(f.id!).any((t) => authProvider.canAccessTable(t.id)))
+            .toList()
+        : allFloors;
+
+    int? selectedFloorId = tablesProvider.selectedFloorId;
+    if (hasTableRestriction && floors.isNotEmpty && !floors.any((f) => f.id == selectedFloorId)) {
+      selectedFloorId = floors.first.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && selectedFloorId != null) {
+          tablesProvider.selectFloor(selectedFloorId);
+        }
+      });
+    }
+
+    final currentFloor = floors.isNotEmpty
+        ? floors.firstWhere((f) => f.id == selectedFloorId, orElse: () => floors.first)
+        : tablesProvider.currentFloor;
+    final rawFloorTables = selectedFloorId != null
+        ? (allFloors.length <= 1 ? tablesProvider.tables : tablesProvider.tablesForFloor(selectedFloorId))
+        : tablesProvider.tablesForCurrentFloor;
+    final tables = rawFloorTables.where((t) => authProvider.canAccessTable(t.id)).toList();
     final primary = AppColors.primary;
 
     return Scaffold(
@@ -1309,7 +1332,7 @@ class _TablesScreenState extends State<TablesScreen> {
 
           // Floors Selector Bar (Shown above tables when 2 or more floors exist)
           if (floors.length >= 2)
-            _buildFloorsSelectorBar(context, tablesProvider, floors, selectedFloorId, primary, isDark, isEng),
+            _buildFloorsSelectorBar(context, tablesProvider, authProvider, floors, selectedFloorId, primary, isDark, isEng),
 
           Expanded(
             child: tables.isEmpty
@@ -1337,31 +1360,35 @@ class _TablesScreenState extends State<TablesScreen> {
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          floors.length > 1 && currentFloor != null
-                              ? 'لا توجد طاولات مضافة في (${currentFloor.name}) حالياً'
-                              : 'لا توجد طاولات مضافة حالياً',
+                          hasTableRestriction
+                              ? (isEng ? 'No tables are assigned to your account.' : 'لا توجد طاولات مخصصة لحسابك حالياً')
+                              : (floors.length > 1 && currentFloor != null
+                                  ? 'لا توجد طاولات مضافة في (${currentFloor.name}) حالياً'
+                                  : 'لا توجد طاولات مضافة حالياً'),
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.bold,
                             color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: () => _showAddTableDialog(context, initialFloorId: currentFloor?.id),
-                          icon: const Icon(Icons.add, color: Colors.white, size: 18),
-                          label: Text(
-                            floors.length > 1 && currentFloor != null
-                                ? 'إضافة طاولة في ${currentFloor.name} ➕'
-                                : 'إضافة طاولة جديدة ➕',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        if (!hasTableRestriction) ...[
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            onPressed: () => _showAddTableDialog(context, initialFloorId: currentFloor?.id),
+                            icon: const Icon(Icons.add, color: Colors.white, size: 18),
+                            label: Text(
+                              floors.length > 1 && currentFloor != null
+                                  ? 'إضافة طاولة في ${currentFloor.name} ➕'
+                                  : 'إضافة طاولة جديدة ➕',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green.shade700,
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
                           ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.green.shade700,
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                        ),
+                        ],
                       ],
                     ),
                   )
@@ -1515,7 +1542,10 @@ class _TablesScreenState extends State<TablesScreen> {
   Future<void> _showTransferTableDialog(BuildContext context, RestaurantTable sourceTable) async {
     final tablesProvider = context.read<TablesProvider>();
     final ordersProvider = context.read<OrdersProvider>();
-    final availableTables = tablesProvider.tables.where((t) => t.id != sourceTable.id).toList();
+    final authProvider = context.read<AuthProvider>();
+    final availableTables = tablesProvider.tables
+        .where((t) => t.id != sourceTable.id && authProvider.canAccessTable(t.id))
+        .toList();
 
     if (availableTables.isEmpty) {
       TopNotification.showWarning(context, 'لا توجد طاولات أخرى متاحة للتحويل إليها.');
@@ -1628,6 +1658,7 @@ class _TablesScreenState extends State<TablesScreen> {
   Widget _buildFloorsSelectorBar(
     BuildContext context,
     TablesProvider provider,
+    AuthProvider authProvider,
     List<RestaurantFloor> floors,
     int? selectedFloorId,
     Color primary,
@@ -1658,7 +1689,7 @@ class _TablesScreenState extends State<TablesScreen> {
         child: Row(
           children: floors.map((floor) {
             final isSelected = floor.id == selectedFloorId;
-            final count = provider.tableCountForFloor(floor.id!);
+            final count = provider.tablesForFloor(floor.id!).where((t) => authProvider.canAccessTable(t.id)).length;
 
             return Padding(
               padding: const EdgeInsets.only(left: 8),

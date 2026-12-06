@@ -395,7 +395,7 @@ class _DashboardLayoutState extends State<DashboardLayout> with WindowListener {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            "${authProvider.currentUserName} (${isEng ? (authProvider.currentUserRole == 'مدير' ? 'Manager' : (authProvider.currentUserRole == 'كاشير' ? 'Cashier' : authProvider.currentUserRole)) : authProvider.currentUserRole})",
+                            "${authProvider.currentUserName} (${isEng ? (authProvider.currentUserRole == 'مدير' ? 'Manager' : (authProvider.currentUserRole == 'كابتن الصالة' ? 'Floor Captain' : (authProvider.currentUserRole == 'كاشير' ? 'Cashier' : authProvider.currentUserRole))) : authProvider.currentUserRole})",
                             style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 13,
@@ -515,7 +515,7 @@ class _DashboardLayoutState extends State<DashboardLayout> with WindowListener {
                             const Icon(Icons.person, size: 16, color: Colors.white),
                             const SizedBox(width: 6),
                             Text(
-                              "${authProvider.currentUserName} (${isEng ? (authProvider.currentUserRole == 'مدير' ? 'Manager' : (authProvider.currentUserRole == 'كاشير' ? 'Cashier' : authProvider.currentUserRole)) : authProvider.currentUserRole})",
+                              "${authProvider.currentUserName} (${isEng ? (authProvider.currentUserRole == 'مدير' ? 'Manager' : (authProvider.currentUserRole == 'كابتن الصالة' ? 'Floor Captain' : (authProvider.currentUserRole == 'كاشير' ? 'Cashier' : authProvider.currentUserRole))) : authProvider.currentUserRole})",
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
                             ),
                           ],

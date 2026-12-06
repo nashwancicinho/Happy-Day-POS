@@ -528,7 +528,14 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> with Single
               Text('رقم الطاولة: ${widget.tableName}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.orange)),
             if (widget.order.orderType == 'DELIVERY' && widget.order.customerPhone != null)
               Text('موبايل الزبون: ${widget.order.customerPhone}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            Text('تاريخ الطلب: ${_formatFullDateTime(widget.order.createdAt)}', style: const TextStyle(fontSize: 12)),
+            Text(
+              'المستخدم: ${(widget.order.cashierName != null && widget.order.cashierName!.trim().isNotEmpty) ? widget.order.cashierName!.trim() : 'الرئيسي'}',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+            Text(
+              'التاريخ: ${_formatDateOnly(widget.order.createdAt)}  |  الوقت: ${_formatTimeOnly(widget.order.createdAt)}',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
             const Divider(thickness: 2, color: Colors.black),
 
             if (kitchenItems.isEmpty)
@@ -607,20 +614,6 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> with Single
     } catch (_) {
       final parts = isoString.split('T');
       return parts.length > 1 ? parts.last.split('.').first : '';
-    }
-  }
-
-  String _formatFullDateTime(String isoString) {
-    try {
-      final dt = DateTime.parse(isoString);
-      final year = dt.year;
-      final month = dt.month.toString().padLeft(2, '0');
-      final day = dt.day.toString().padLeft(2, '0');
-      final hour = dt.hour.toString().padLeft(2, '0');
-      final minute = dt.minute.toString().padLeft(2, '0');
-      return '$year/$month/$day $hour:$minute';
-    } catch (_) {
-      return isoString;
     }
   }
 }

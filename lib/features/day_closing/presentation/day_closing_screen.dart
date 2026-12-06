@@ -46,7 +46,6 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
     final authProvider = context.watch<AuthProvider>();
 
     final totalInflow = ordersProvider.currentShiftSalesTotal;
-    final netProfitVal = ordersProvider.currentShiftNetProfit;
     final fullTodayCount = ordersProvider.fullTodayOrdersCount;
     final currentShiftCount = ordersProvider.currentShiftCompletedOrders.length;
     final isShiftOpen = shiftsProvider.currentShift != null && shiftsProvider.currentShift!.isOpen;
@@ -112,7 +111,7 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
 
                 const SizedBox(height: 24),
 
-                // Stats Overview Row (Total Inflow, Net Profit, Orders Count)
+                // Stats Overview Row (Total Inflow, Orders Count)
                 Row(
                   children: [
                     Expanded(
@@ -121,16 +120,6 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
                         value: '${totalInflow.toStringAsFixed(0)} $currencySym',
                         icon: Icons.payments,
                         color: Colors.green.shade700,
-                        isDark: isDark,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildMetricCard(
-                        title: isEng ? 'Net Profit' : 'الربح الصافي',
-                        value: '${netProfitVal.toStringAsFixed(0)} $currencySym',
-                        icon: Icons.trending_up_rounded,
-                        color: Colors.teal.shade700,
                         isDark: isDark,
                       ),
                     ),
@@ -186,7 +175,7 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                isEng ? 'Calculates net income, saves treasury records, and performs automatic database backup to target folder.' : 'عند الضغط، تظهر شاشة الخزينة لتأكيد الوارد الكلي والمصروف واحتساب صافي الربح وإغلاق اليوم رسمياً.',
+                                isEng ? 'Saves treasury records, settles the shift, and performs automatic database backup to target folder.' : 'عند الضغط، تظهر شاشة الخزينة لتأكيد الوارد الكلي والمصروف وتصفية الخزينة وإغلاق اليوم رسمياً.',
                                 style: TextStyle(fontSize: 13, color: isDark ? Colors.grey.shade300 : Colors.grey.shade700),
                               ),
                               const SizedBox(height: 16),
@@ -345,6 +334,18 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
     if (cancelledCount > 0) {
       customRows.add(['الفواتير والعمليات الملغية', '$cancelledCount فاتورة', 'ملغاة']);
     }
+
+    final lastClosed = ordersProvider.lastClosedTimestamp;
+    final deletedCartItems = (lastClosed != null && lastClosed.isNotEmpty)
+        ? await ordersProvider.getDeletedCartItems(afterTimestamp: lastClosed)
+        : await ordersProvider.getDeletedCartItems();
+    final deletedCartTotal = deletedCartItems.fold(0.0, (sum, d) => sum + d.totalAmount);
+    customRows.add([
+      'المواد المحذوفة من السلة',
+      '${deletedCartItems.length} عملية',
+      '${deletedCartTotal.toStringAsFixed(0)} $currencySym',
+    ]);
+
     if (purchasesCost > 0) {
       customRows.add(['تكلفة خامات ومشتريات المواد الأولية (-)', '-', '-${purchasesCost.toStringAsFixed(0)} $currencySym']);
     }
@@ -361,7 +362,10 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
     // 2. Itemized Product Sales Breakdown (تفاصيل مبيعات الأصناف والمنتجات المباعة)
     final shouldIncludeSoldItems = includeSoldItems ?? settingsProvider.showSoldItemsInDayClosing;
     if (shouldIncludeSoldItems) {
-      final topProducts = await ordersProvider.getTopSellingProducts(datePrefix: reportDate);
+      final lastClosed = ordersProvider.lastClosedTimestamp;
+      final topProducts = (lastClosed != null && lastClosed.isNotEmpty)
+          ? await ordersProvider.getTopSellingProducts(afterTimestamp: lastClosed)
+          : await ordersProvider.getTopSellingProducts();
 
       customRows.add(['--- تفاصيل مبيعات الأصناف والمنتجات المباعة ---', '---', '---']);
       if (topProducts.isEmpty) {
@@ -370,7 +374,9 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
         for (var p in topProducts) {
           final qty = p.quantitySold;
           final total = p.totalRevenue;
-          final qtyStr = qty % 1 == 0 ? qty.toInt().toString() : qty.toStringAsFixed(1);
+          final qtyStr = qty % 1 == 0
+              ? qty.toInt().toString()
+              : qty.toStringAsFixed(3).replaceAll(RegExp(r'([.]*0)(?!.*\d)'), '');
           customRows.add([
             p.productName,
             'كمية: $qtyStr',
@@ -382,6 +388,18 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
 
     if (notes != null && notes.isNotEmpty) {
       customRows.add(['ملاحظات الإغلاق والتصفية', '-', notes]);
+    }
+
+    if (deletedCartItems.isNotEmpty) {
+      customRows.add(['--- تفاصيل المواد المحذوفة من السلة / الطاولات ---', '---', '---']);
+      for (final d in deletedCartItems) {
+        final tableLabel = (d.tableName != null && d.tableName!.isNotEmpty) ? ' (${d.tableName})' : '';
+        customRows.add([
+          '${d.productName}$tableLabel',
+          'كمية: ${d.formattedQuantity}',
+          '${d.totalAmount.toStringAsFixed(0)} $currencySym',
+        ]);
+      }
     }
 
     final success = await PrintService.printReport(
@@ -708,7 +726,7 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
                       context,
                       autoBackupSuccess
                           ? '🔒 تم إغلاق اليوم وقفل الخزينة وإنشاء نسخة احتياطية أوتوماتيكياً بالمجلد المختار! 🎉'
-                          : '🔒 تم حفظ الخزينة وإغلاق اليوم وتصفية الشيفت بنجاح! (صافي الربح: ${netIncomeVal.toStringAsFixed(0)} $currencySym)',
+                          : '🔒 تم حفظ الخزينة وإغلاق اليوم وتصفية الشيفت بنجاح!',
                     );
                   },
                   icon: const Icon(Icons.lock, color: Colors.white),

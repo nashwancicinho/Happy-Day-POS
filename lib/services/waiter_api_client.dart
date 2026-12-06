@@ -141,8 +141,9 @@ class WaiterApiClient {
     return null;
   }
 
-  Future<List<Map<String, dynamic>>> getTables() async {
-    final uri = Uri.parse('$baseUrl/api/tables');
+  Future<List<Map<String, dynamic>>> getTables({int? userId}) async {
+    final query = userId != null ? '?user_id=$userId' : '';
+    final uri = Uri.parse('$baseUrl/api/tables$query');
     final request = await _client.getUrl(uri);
     final response = await request.close();
     if (response.statusCode == 200) {

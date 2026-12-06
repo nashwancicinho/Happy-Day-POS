@@ -65,12 +65,21 @@ class _WaiterUserLoginScreenState extends State<WaiterUserLoginScreen> {
     setState(() => _isLoggingIn = false);
 
     if (user != null) {
+      final rawAllowed = user['allowed_table_ids'];
+      final List<int>? allowedTableIds = rawAllowed is List
+          ? rawAllowed
+              .map((e) => int.tryParse(e.toString()))
+              .whereType<int>()
+              .toList()
+          : null;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => WaiterTablesScreen(
             apiClient: widget.apiClient,
             waiterName: user['username'] as String? ?? username,
+            userId: (user['id'] as num?)?.toInt(),
+            allowedTableIds: allowedTableIds,
           ),
         ),
       );

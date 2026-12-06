@@ -9,11 +9,15 @@ import 'waiter_display_settings_sheet.dart';
 class WaiterTablesScreen extends StatefulWidget {
   final WaiterApiClient apiClient;
   final String waiterName;
+  final int? userId;
+  final List<int>? allowedTableIds;
 
   const WaiterTablesScreen({
     super.key,
     required this.apiClient,
     required this.waiterName,
+    this.userId,
+    this.allowedTableIds,
   });
 
   @override
@@ -52,7 +56,13 @@ class _WaiterTablesScreenState extends State<WaiterTablesScreen> {
     }
 
     try {
-      final tables = await widget.apiClient.getTables();
+      var tables = await widget.apiClient.getTables(userId: widget.userId);
+      if (widget.userId == null && widget.allowedTableIds != null) {
+        final allowedSet = widget.allowedTableIds!.toSet();
+        tables = tables
+            .where((t) => allowedSet.contains((t['id'] as num?)?.toInt() ?? -1))
+            .toList();
+      }
       if (mounted) {
         setState(() {
           _tables = tables;

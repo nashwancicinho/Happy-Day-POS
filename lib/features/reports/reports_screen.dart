@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/services/print_service.dart';
 import '../../core/widgets/top_notification.dart';
+import '../../models/deleted_cart_item.dart';
 import '../../models/order.dart';
 import '../auth/auth_provider.dart';
 import '../categories/categories_provider.dart';
@@ -47,6 +48,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<TopSellingProduct> _topSellingProducts = [];
   List<CashierSalesSummary> _cashierReportData = [];
   List<ProductNetProfitSummary> _netProfitReportData = [];
+  List<DeletedCartItemModel> _deletedCartItems = [];
   SessionPeriodInfo? _sessionInfo;
   bool _isLoadingReportData = false;
 
@@ -145,6 +147,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     List<TopSellingProduct> topProducts = [];
     List<CashierSalesSummary> cashierReport = [];
     List<ProductNetProfitSummary> netProfitReport = [];
+    List<DeletedCartItemModel> deletedCartItems = [];
     SessionPeriodInfo? sessionInfo;
 
     final currentUsername = context.read<AuthProvider>().currentUserName;
@@ -153,6 +156,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final fromStr = _formatDate(_fromDate);
       final toStr = _formatDate(_toDate);
       sessionInfo = await ordersProvider.getSessionPeriodInfo(fromDate: fromStr, toDate: toStr);
+      deletedCartItems = await ordersProvider.getDeletedCartItems(
+        fromDate: fromStr,
+        toDate: toStr,
+        selectedCashier: _selectedCashier,
+      );
       if (_selectedReportType == 'cashier') {
         cashierReport = await ordersProvider.getCashierSalesReport(
           fromDate: fromStr,
@@ -164,18 +172,33 @@ class _ReportsScreenState extends State<ReportsScreen> {
         netProfitReport = await ordersProvider.getProductNetProfitReport(
           fromDate: fromStr,
           toDate: toStr,
+          orderType: _selectedOrderTypeFilter,
           selectedCatId: _selectedCatId,
           selectedProdId: _selectedProdId,
         );
       } else {
-        topProducts = await ordersProvider.getTopSellingProducts(fromDate: fromStr, toDate: toStr);
+        topProducts = await ordersProvider.getTopSellingProducts(
+          fromDate: fromStr,
+          toDate: toStr,
+          orderType: _selectedOrderTypeFilter,
+          selectedCatId: _selectedCatId,
+          selectedProdId: _selectedProdId,
+        );
         await treasuryProvider.loadTreasuryRecords(fromDate: fromStr, toDate: toStr);
         await treasuryProvider.loadTreasuryTransactions(fromDate: fromStr, toDate: toStr);
-        netProfitReport = await ordersProvider.getProductNetProfitReport(fromDate: fromStr, toDate: toStr);
+        netProfitReport = await ordersProvider.getProductNetProfitReport(
+          fromDate: fromStr,
+          toDate: toStr,
+          orderType: _selectedOrderTypeFilter,
+        );
       }
     } else {
       final prefix = _getDatePrefix();
       sessionInfo = await ordersProvider.getSessionPeriodInfo(datePrefix: prefix);
+      deletedCartItems = await ordersProvider.getDeletedCartItems(
+        datePrefix: prefix,
+        selectedCashier: _selectedCashier,
+      );
       if (_selectedReportType == 'cashier') {
         cashierReport = await ordersProvider.getCashierSalesReport(
           datePrefix: prefix,
@@ -185,14 +208,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
       } else if (_selectedReportType == 'net_profit') {
         netProfitReport = await ordersProvider.getProductNetProfitReport(
           datePrefix: prefix,
+          orderType: _selectedOrderTypeFilter,
           selectedCatId: _selectedCatId,
           selectedProdId: _selectedProdId,
         );
       } else {
-        topProducts = await ordersProvider.getTopSellingProducts(datePrefix: prefix);
+        topProducts = await ordersProvider.getTopSellingProducts(
+          datePrefix: prefix,
+          orderType: _selectedOrderTypeFilter,
+          selectedCatId: _selectedCatId,
+          selectedProdId: _selectedProdId,
+        );
         await treasuryProvider.loadTreasuryRecords(datePrefix: prefix);
         await treasuryProvider.loadTreasuryTransactions(datePrefix: prefix.isEmpty ? null : prefix);
-        netProfitReport = await ordersProvider.getProductNetProfitReport(datePrefix: prefix);
+        netProfitReport = await ordersProvider.getProductNetProfitReport(
+          datePrefix: prefix,
+          orderType: _selectedOrderTypeFilter,
+        );
       }
     }
 
@@ -201,6 +233,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _topSellingProducts = topProducts;
         _cashierReportData = cashierReport;
         _netProfitReportData = netProfitReport;
+        _deletedCartItems = deletedCartItems;
         _sessionInfo = sessionInfo;
         _isLoadingReportData = false;
         _isReportGenerated = true;
@@ -625,6 +658,130 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     Padding(padding: const EdgeInsets.all(10), child: Text(e.category, textAlign: TextAlign.center)),
                                     Padding(padding: const EdgeInsets.all(10), child: Text('${e.amount.toStringAsFixed(0)} $currencySym', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red.shade900))),
                                     Padding(padding: const EdgeInsets.all(10), child: Text(e.createdBy ?? 'المدير', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                  ],
+                                );
+                              }),
+                            ],
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.grey.shade800,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(isEng ? 'Close' : 'إغلاق'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showDeletedCartItemsDetailsDialog(BuildContext context, List<DeletedCartItemModel> deletedItems) {
+    final isEng = context.read<SettingsProvider>().isEnglish;
+    final currencySym = context.read<SettingsProvider>().currencySymbol;
+    final totalDeletedAmount = deletedItems.fold(0.0, (sum, d) => sum + d.totalAmount);
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: Container(
+            width: 860,
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.pink.shade50,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.remove_shopping_cart_outlined, color: Colors.pink.shade700, size: 28),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isEng ? 'Deleted Cart / Table Items Details' : 'تفاصيل المواد المحذوفة من السلة والطاولات',
+                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isEng
+                                ? 'Count: ${deletedItems.length} | Total Deleted Amount: ${totalDeletedAmount.toStringAsFixed(0)} $currencySym'
+                                : 'إجمالي عمليات الحذف: ${deletedItems.length} | المبلغ الكلي المحذوف من الطاولات: ${totalDeletedAmount.toStringAsFixed(0)} $currencySym',
+                            style: TextStyle(fontSize: 13, color: Colors.pink.shade900, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+                const Divider(height: 24),
+                Expanded(
+                  child: deletedItems.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.check_circle_outline, size: 64, color: Colors.green.shade400),
+                              const SizedBox(height: 12),
+                              Text(
+                                isEng ? 'No deleted cart items recorded for this period.' : 'لا توجد أي مواد محذوفة من السلة في هذه الفترة المحددة',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          child: Table(
+                            border: TableBorder.all(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                            children: [
+                              TableRow(
+                                decoration: BoxDecoration(color: Colors.pink.shade50),
+                                children: [
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Item Name' : 'اسم المادة', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Table' : 'الطاولة', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Deleted Qty' : 'الكمية المحذوفة', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Unit Price' : 'سعر الوحدة', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Deleted Total' : 'المبلغ المحذوف', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Deleted By' : 'المستخدم', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                  Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? 'Date & Time' : 'التاريخ والوقت', style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                                ],
+                              ),
+                              ...deletedItems.map((d) {
+                                final dateStr = d.createdAt.length >= 16 ? d.createdAt.substring(0, 16).replaceAll('T', ' ') : d.createdAt;
+                                return TableRow(
+                                  children: [
+                                    Padding(padding: const EdgeInsets.all(10), child: Text(d.productName, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold))),
+                                    Padding(padding: const EdgeInsets.all(10), child: Text(d.tableName ?? (d.tableId != null ? 'طاولة ${d.tableId}' : '-'), textAlign: TextAlign.center)),
+                                    Padding(padding: const EdgeInsets.all(10), child: Text(d.formattedQuantity, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold))),
+                                    Padding(padding: const EdgeInsets.all(10), child: Text('${d.price.toStringAsFixed(0)} $currencySym', textAlign: TextAlign.center)),
+                                    Padding(padding: const EdgeInsets.all(10), child: Text('${d.totalAmount.toStringAsFixed(0)} $currencySym', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.pink.shade800))),
+                                    Padding(padding: const EdgeInsets.all(10), child: Text(d.deletedBy ?? '-', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                    Padding(padding: const EdgeInsets.all(10), child: Text(dateStr, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
                                   ],
                                 );
                               }),
@@ -1170,16 +1327,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final totalNetCost = _netProfitReportData.fold(0.0, (sum, p) => sum + p.totalCost);
     final overallProfitMarginPct = totalNetRevenue > 0 ? (totalNetProfit / totalNetRevenue) * 100 : 0.0;
 
+    // Deleted Cart / Table Items Summary
+    final totalDeletedCartAmount = _deletedCartItems.fold(0.0, (sum, d) => sum + d.totalAmount);
+    final totalDeletedCartCount = _deletedCartItems.length;
+    final deletedCartBreakdownList = _deletedCartItems.map((d) => {
+      'name': d.productName,
+      'tableName': d.tableName ?? (d.tableId != null ? 'طاولة ${d.tableId}' : ''),
+      'qty': d.quantity,
+      'total': d.totalAmount,
+    }).toList();
+
     // Filtered products list for product breakdown
     List<TopSellingProduct> displayProducts = _topSellingProducts;
     if (_selectedCatId != null || _selectedProdId != null) {
-      final availableProds = productsProvider.allProducts.where((p) {
+      final availableProdIds = productsProvider.allProducts.where((p) {
         final matchesCat = _selectedCatId == null || p.categoryId == _selectedCatId;
         final matchesProd = _selectedProdId == null || p.id == _selectedProdId;
         return matchesCat && matchesProd;
-      }).map((p) => p.name.trim()).toSet();
+      }).map((p) => p.id).whereType<int>().toSet();
 
-      displayProducts = _topSellingProducts.where((p) => availableProds.contains(p.productName.trim())).toList();
+      displayProducts = _topSellingProducts.where((p) => availableProdIds.contains(p.productId)).toList();
     }
 
     final isDark = settingsProvider.isDarkMode;
@@ -1258,6 +1425,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       customDataRows: customDataRows,
                       firstInvoiceTime: firstInvTimeStr,
                       dayClosingTime: dayCloseTimeStr,
+                      deletedCartTotal: totalDeletedCartAmount,
+                      deletedCartCount: totalDeletedCartCount,
+                      deletedCartBreakdown: deletedCartBreakdownList,
                       settings: settingsProvider,
                     );
 
@@ -1359,6 +1529,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         '${generalPct.toStringAsFixed(1)}%',
                       ],
                       [
+                        isEng ? 'Deleted Cart Items ($totalDeletedCartCount)' : 'المواد المحذوفة من السلة ($totalDeletedCartCount)',
+                        '${totalDeletedCartAmount.toStringAsFixed(0)} ${settingsProvider.currencySymbol}',
+                        '-',
+                      ],
+                      [
                         'صافي ربح المتجر النهائي والأخير (=)',
                         '${netStoreProfit.toStringAsFixed(0)} ${settingsProvider.currencySymbol}',
                         '${netMarginPct.toStringAsFixed(1)}%',
@@ -1385,6 +1560,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       customDataRows: customDataRows,
                       firstInvoiceTime: firstInvTimeStr,
                       dayClosingTime: dayCloseTimeStr,
+                      deletedCartTotal: totalDeletedCartAmount,
+                      deletedCartCount: totalDeletedCartCount,
+                      deletedCartBreakdown: deletedCartBreakdownList,
                       settings: settingsProvider,
                     );
 
@@ -1432,6 +1610,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       customDataRows: customDataRows,
                       firstInvoiceTime: firstInvTimeStr,
                       dayClosingTime: dayCloseTimeStr,
+                      deletedCartTotal: totalDeletedCartAmount,
+                      deletedCartCount: totalDeletedCartCount,
+                      deletedCartBreakdown: deletedCartBreakdownList,
                       settings: settingsProvider,
                     );
 
@@ -1516,6 +1697,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     productBreakdown: breakdownList,
                     firstInvoiceTime: firstInvTimeStr,
                     dayClosingTime: dayCloseTimeStr,
+                    deletedCartTotal: totalDeletedCartAmount,
+                    deletedCartCount: totalDeletedCartCount,
+                    deletedCartBreakdown: deletedCartBreakdownList,
                     settings: settingsProvider,
                   );
 
@@ -1894,6 +2078,61 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     },
                   ),
 
+                  if (_selectedReportType != 'store_pnl' && _selectedReportType != 'treasury') ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      elevation: 2,
+                      color: isDark ? const Color(0xFF1F2937) : Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: Colors.pink.shade300.withValues(alpha: 0.45)),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _showDeletedCartItemsDetailsDialog(context, _deletedCartItems),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.pink.withValues(alpha: 0.12),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(Icons.remove_shopping_cart_outlined, color: Colors.pink.shade700, size: 22),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isEng ? 'Deleted Cart / Table Items' : 'المواد المحذوفة من السلة والطاولات',
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: isDark ? Colors.white : Colors.black87),
+                                    ),
+                                    Text(
+                                      isEng
+                                          ? '$totalDeletedCartCount items deleted after holding order (Tap for details)'
+                                          : 'عدد عمليات الحذف: $totalDeletedCartCount (اضغط لعرض تفاصيل المواد المحذوفة من الطاولات)',
+                                      style: TextStyle(fontSize: 11.5, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                '${totalDeletedCartAmount.toStringAsFixed(0)} ${settingsProvider.currencySymbol}',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.pink.shade700),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.pink.shade700),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+
                   const SizedBox(height: 24),
 
                   // Specific Report Data View
@@ -1992,6 +2231,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final refundedCount = refundedOrders.length;
     final refundedTotal = refundedOrders.fold(0.0, (sum, o) => sum + o.total);
 
+    final deletedCartTotal = _deletedCartItems.fold(0.0, (sum, d) => sum + d.totalAmount);
+    final deletedCartCount = _deletedCartItems.length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2004,7 +2246,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
             final isDesktop = constraints.maxWidth > 1000;
             final cardWidth = isDesktop
-                ? (constraints.maxWidth - 70) / 8
+                ? (constraints.maxWidth - 40) / 5
                 : (constraints.maxWidth > 650 ? (constraints.maxWidth - 30) / 4 : (constraints.maxWidth - 10) / 2);
 
             final cards = [
@@ -2074,6 +2316,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 color: Colors.red.shade800,
                 isDark: isDark,
                 onTap: () => _showCancelledOrdersDetailsDialog(context, cancelledOrders),
+              ),
+              _pnlSummaryMetricCard(
+                title: isEng ? 'Deleted Cart Items' : 'المواد المحذوفة من السلة',
+                value: '${deletedCartTotal.toStringAsFixed(0)} $currencySym',
+                subtitle: isEng
+                    ? '$deletedCartCount deleted (Details)'
+                    : '$deletedCartCount عملية حذف (اضغط بالتفاصيل)',
+                icon: Icons.remove_shopping_cart_outlined,
+                color: Colors.pink.shade800,
+                isDark: isDark,
+                onTap: () => _showDeletedCartItemsDetailsDialog(context, _deletedCartItems),
               ),
             ];
 
@@ -2279,6 +2532,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             DataCell(Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: isDark ? const Color(0xFF78350F) : Colors.orange.shade100, borderRadius: BorderRadius.circular(6)), child: Text('مُسترجع -', style: TextStyle(color: isDark ? const Color(0xFFFCD34D) : Colors.orange, fontWeight: FontWeight.bold, fontSize: 12)))),
                             DataCell(Text('-${refundedTotal.toStringAsFixed(0)} $currencySym', style: TextStyle(color: isDark ? const Color(0xFFFBBF24) : Colors.orange.shade900, fontWeight: FontWeight.bold))),
                             DataCell(Text('${(totalSales > 0 ? (refundedTotal / totalSales) * 100 : 0.0).toStringAsFixed(1)}%', style: TextStyle(color: isDark ? Colors.white70 : Colors.black87))),
+                          ]),
+                          DataRow(cells: [
+                            DataCell(Text('المواد المحذوفة من السلة والطاولات ($deletedCartCount)', style: TextStyle(color: isDark ? Colors.white : Colors.black87))),
+                            DataCell(Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: isDark ? const Color(0xFF831843) : Colors.pink.shade100, borderRadius: BorderRadius.circular(6)), child: Text('محذوفات السلة', style: TextStyle(color: isDark ? const Color(0xFFF472B6) : Colors.pink.shade800, fontWeight: FontWeight.bold, fontSize: 12)))),
+                            DataCell(Text('${deletedCartTotal.toStringAsFixed(0)} $currencySym', style: TextStyle(color: isDark ? const Color(0xFFF472B6) : Colors.pink.shade800, fontWeight: FontWeight.bold))),
+                            DataCell(Text('$deletedCartCount عملية', style: TextStyle(color: isDark ? Colors.white70 : Colors.black87))),
                           ]),
                           DataRow(
                             color: WidgetStateProperty.all(isDark ? const Color(0xFF581C87).withValues(alpha: 0.3) : Colors.purple.shade50),
@@ -2725,11 +2984,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ...products.asMap().entries.map((entry) {
                   final idx = entry.key;
                   final item = entry.value;
+                  final qtyStr = item.quantitySold % 1 == 0
+                      ? item.quantitySold.toInt().toString()
+                      : item.quantitySold.toStringAsFixed(3).replaceAll(RegExp(r'([.]*0)(?!.*\d)'), '');
                   return TableRow(
                     children: [
                       Padding(padding: const EdgeInsets.all(10), child: Text('${idx + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold))),
                       Padding(padding: const EdgeInsets.all(10), child: Text(item.productName, style: const TextStyle(fontWeight: FontWeight.bold))),
-                      Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? '${item.quantitySold} Pcs' : '${item.quantitySold} قطعة', textAlign: TextAlign.center)),
+                      Padding(padding: const EdgeInsets.all(10), child: Text(isEng ? '$qtyStr Pcs' : '$qtyStr قطعة', textAlign: TextAlign.center)),
                       Padding(padding: const EdgeInsets.all(10), child: Text('${item.totalRevenue.toStringAsFixed(0)} $currencySym', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, color: primaryColor))),
                     ],
                   );

@@ -860,6 +860,16 @@ class PrintService {
       final arabicFont = await _loadArabicFont(isBold: false);
       final arabicFontBold = await _loadArabicFont(isBold: true);
 
+      // Parse Date, Time & Username for Kitchen Ticket
+      final dt = DateTime.tryParse(order.createdAt) ?? DateTime.now();
+      final formattedDate =
+          '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      final formattedTime =
+          '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:${dt.second.toString().padLeft(2, '0')}';
+      final userName = (order.cashierName != null && order.cashierName!.trim().isNotEmpty)
+          ? order.cashierName!.trim()
+          : 'الرئيسي';
+
       // Group items by target kitchen printer
       final Map<String, List<OrderItemModel>> itemsByPrinter = {};
       for (var item in mergedKitchenItems) {
@@ -926,6 +936,37 @@ class PrintService {
                           textAlign: pw.TextAlign.center,
                         ),
                       ),
+                    pw.SizedBox(height: 2),
+                    pw.Center(
+                      child: pw.Text(
+                        'المستخدم: $userName',
+                        style: pw.TextStyle(
+                          fontSize: 10,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                        textAlign: pw.TextAlign.center,
+                      ),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                      children: [
+                        pw.Text(
+                          'التاريخ: $formattedDate',
+                          style: pw.TextStyle(
+                            fontSize: 9,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                        pw.Text(
+                          'الوقت: $formattedTime',
+                          style: pw.TextStyle(
+                            fontSize: 9,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
                     pw.Divider(thickness: 1),
 
                     ...printerGroupItems.map((item) {
@@ -1007,6 +1048,9 @@ class PrintService {
     List<List<String>>? customDataRows,
     String? firstInvoiceTime,
     String? dayClosingTime,
+    double? deletedCartTotal,
+    int? deletedCartCount,
+    List<Map<String, dynamic>> deletedCartBreakdown = const [],
     required SettingsProvider settings,
   }) async {
     try {
@@ -1031,11 +1075,19 @@ class PrintService {
             final rowsList = customDataRows ??
                 productBreakdown
                     .map(
-                      (p) => [
-                        p['name'].toString(),
-                        '${p['qty']}',
-                        '${(p['total'] as double).toStringAsFixed(0)} ${settings.currencySymbol}',
-                      ],
+                      (p) {
+                        final rawQty = p['qty'];
+                        final qtyStr = rawQty is num
+                            ? (rawQty % 1 == 0
+                                ? rawQty.toInt().toString()
+                                : rawQty.toStringAsFixed(3).replaceAll(RegExp(r'([.]*0)(?!.*\d)'), ''))
+                            : rawQty.toString();
+                        return [
+                          p['name'].toString(),
+                          qtyStr,
+                          '${(p['total'] as num).toStringAsFixed(0)} ${settings.currencySymbol}',
+                        ];
+                      },
                     )
                     .toList();
 
@@ -1238,6 +1290,29 @@ class PrintService {
                               ),
                             ],
                           ),
+                          if (deletedCartTotal != null || deletedCartCount != null) ...[
+                            pw.SizedBox(height: 3),
+                            pw.Row(
+                              mainAxisAlignment:
+                                  pw.MainAxisAlignment.spaceBetween,
+                              children: [
+                                pw.Text(
+                                  'المواد المحذوفة من السلة (${deletedCartCount ?? 0}):',
+                                  style: pw.TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: pw.FontWeight.bold,
+                                  ),
+                                ),
+                                pw.Text(
+                                  '${(deletedCartTotal ?? 0.0).toStringAsFixed(0)} ${settings.currencySymbol}',
+                                  style: pw.TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: pw.FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1277,6 +1352,69 @@ class PrintService {
                       headerAlignments: headerAligns,
                       columnWidths: colWidths.isNotEmpty ? colWidths : null,
                     ),
+
+                    if (deletedCartBreakdown.isNotEmpty) ...[
+                      pw.SizedBox(height: 8),
+                      pw.Center(
+                        child: pw.Text(
+                          'تفاصيل المواد المحذوفة من السلة / الطاولات:',
+                          style: pw.TextStyle(
+                            fontSize: 9,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                          textAlign: pw.TextAlign.center,
+                        ),
+                      ),
+                      pw.SizedBox(height: 4),
+                      pw.TableHelper.fromTextArray(
+                        headers: const ['الصنف (الطاولة)', 'الكمية', 'المبلغ المحذوف'],
+                        data: deletedCartBreakdown.map((d) {
+                          final tName = d['tableName']?.toString() ?? '';
+                          final pName = d['name']?.toString() ?? '';
+                          final displayName = tName.isNotEmpty ? '$pName ($tName)' : pName;
+                          final rawQty = d['qty'];
+                          final qtyStr = rawQty is num
+                              ? (rawQty % 1 == 0
+                                  ? rawQty.toInt().toString()
+                                  : rawQty.toStringAsFixed(3).replaceAll(RegExp(r'([.]*0)(?!.*\d)'), ''))
+                              : rawQty.toString();
+                          final amt = (d['total'] as num? ?? 0.0).toDouble();
+                          return [
+                            displayName,
+                            qtyStr,
+                            '${amt.toStringAsFixed(0)} ${settings.currencySymbol}',
+                          ];
+                        }).toList(),
+                        headerStyle: pw.TextStyle(
+                          fontWeight: pw.FontWeight.bold,
+                          fontSize: 8,
+                        ),
+                        cellStyle: const pw.TextStyle(fontSize: 7.5),
+                        border: pw.TableBorder.all(
+                          color: PdfColors.grey400,
+                          width: 0.5,
+                        ),
+                        headerDecoration: const pw.BoxDecoration(
+                          color: PdfColors.grey200,
+                        ),
+                        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+                        cellAlignments: const {
+                          0: pw.Alignment.centerRight,
+                          1: pw.Alignment.center,
+                          2: pw.Alignment.centerLeft,
+                        },
+                        headerAlignments: const {
+                          0: pw.Alignment.centerRight,
+                          1: pw.Alignment.center,
+                          2: pw.Alignment.centerLeft,
+                        },
+                        columnWidths: const {
+                          0: pw.FlexColumnWidth(2.8),
+                          1: pw.FlexColumnWidth(1.4),
+                          2: pw.FlexColumnWidth(2.2),
+                        },
+                      ),
+                    ],
 
                     pw.SizedBox(height: 10),
                     pw.Divider(thickness: 0.5),

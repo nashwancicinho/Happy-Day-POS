@@ -19,6 +19,8 @@ class AuthProvider extends ChangeNotifier {
   bool get isLoggedIn => _currentUser != null;
   bool get isOwner => _currentUser?.role == 'مالك البرنامج';
   bool get isManager => _currentUser?.role == 'مدير' || _currentUser?.role == 'مالك البرنامج';
+  bool get isFloorCaptain => _currentUser?.isFloorCaptain ?? false;
+  bool canAccessTable(int? tableId) => _currentUser?.canAccessTable(tableId) ?? false;
   String get currentUserName => _currentUser?.username ?? 'غير مسجل';
   String get currentUserRole => _currentUser?.role ?? 'زائر';
 
@@ -51,6 +53,31 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       debugPrint('Update user permissions error: $e');
+      return false;
+    }
+  }
+
+  Future<bool> updateUserAllowedTables(int userId, List<int>? allowedTableIds) async {
+    try {
+      final db = await _dbHelper.database;
+      final tablesJson = allowedTableIds != null ? jsonEncode(allowedTableIds) : null;
+      await db.update(
+        'users',
+        {'allowed_table_ids': tablesJson},
+        where: 'id = ?',
+        whereArgs: [userId],
+      );
+      await loadUsers();
+      if (_currentUser?.id == userId) {
+        _currentUser = _currentUser?.copyWith(
+          allowedTableIds: allowedTableIds,
+          clearAllowedTables: allowedTableIds == null,
+        );
+      }
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('Update user allowed tables error: $e');
       return false;
     }
   }

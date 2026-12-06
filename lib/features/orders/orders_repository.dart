@@ -1,13 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../database/database_helper.dart';
+import '../../models/deleted_cart_item.dart';
 import '../../models/order.dart';
 import '../../models/order_item.dart';
 
 class TopSellingProduct {
   final int productId;
   final String productName;
-  final int quantitySold;
+  final double quantitySold;
   final double totalRevenue;
 
   TopSellingProduct({
@@ -237,6 +238,260 @@ class OrdersRepository {
     });
   }
 
+  Future<void> _ensureDeletedCartItemsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS deleted_cart_items(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER,
+        table_id INTEGER,
+        table_name TEXT,
+        product_id INTEGER NOT NULL,
+        product_name TEXT NOT NULL,
+        quantity REAL NOT NULL,
+        price REAL NOT NULL,
+        total_amount REAL NOT NULL,
+        deleted_by TEXT,
+        shift_id INTEGER,
+        business_date TEXT,
+        created_at TEXT NOT NULL
+      );
+    ''');
+  }
+
+  Future<void> _recordDeletedOrderItems(
+    DatabaseExecutor txn, {
+    required List<int> oldOrderIds,
+    required List<OrderItemModel> newItems,
+    int? tableId,
+    String? deletedBy,
+    int? shiftId,
+    String? businessDate,
+  }) async {
+    if (oldOrderIds.isEmpty) return;
+    await _ensureDeletedCartItemsTable(txn);
+
+    final placeholders = List.filled(oldOrderIds.length, '?').join(',');
+    final oldRows = await txn.rawQuery('''
+      SELECT oi.product_id,
+             COALESCE(p.name, 'صنف غير معروف #' || oi.product_id) AS product_name,
+             oi.price,
+             oi.quantity,
+             COALESCE(oi.discount, 0.0) AS discount
+      FROM order_items oi
+      LEFT JOIN products p ON oi.product_id = p.id
+      WHERE oi.order_id IN ($placeholders)
+    ''', oldOrderIds);
+
+    if (oldRows.isEmpty) return;
+
+    String? tableName;
+    if (tableId != null) {
+      final tRows = await txn.query(
+        'restaurant_tables',
+        columns: ['name'],
+        where: 'id = ?',
+        whereArgs: [tableId],
+        limit: 1,
+      );
+      if (tRows.isNotEmpty) {
+        tableName = tRows.first['name'] as String?;
+      }
+    }
+
+    final Map<String, Map<String, dynamic>> oldGrouped = {};
+    for (final row in oldRows) {
+      final pid = row['product_id'] as int;
+      final pName = row['product_name'] as String? ?? 'صنف غير معروف #$pid';
+      final price = (row['price'] as num? ?? 0.0).toDouble();
+      final qty = (row['quantity'] as num? ?? 0.0).toDouble();
+      final discount = (row['discount'] as num? ?? 0.0).toDouble();
+      final netTotal = (price * qty) - discount;
+      final key = '${pid}_${price.toStringAsFixed(2)}';
+
+      final existing = oldGrouped[key];
+      if (existing == null) {
+        oldGrouped[key] = {
+          'product_id': pid,
+          'product_name': pName,
+          'price': price,
+          'quantity': qty,
+          'net_total': netTotal,
+        };
+      } else {
+        existing['quantity'] = (existing['quantity'] as double) + qty;
+        existing['net_total'] = (existing['net_total'] as double) + netTotal;
+      }
+    }
+
+    final Map<String, double> newQtyByKey = {};
+    for (final item in newItems) {
+      final key = '${item.productId}_${item.price.toStringAsFixed(2)}';
+      newQtyByKey[key] = (newQtyByKey[key] ?? 0.0) + item.quantity;
+    }
+
+    final nowIso = DateTime.now().toIso8601String();
+    final bDate = businessDate ?? await _getEffectiveBusinessDate(txn, shiftId: shiftId);
+
+    for (final entry in oldGrouped.entries) {
+      final oldQty = entry.value['quantity'] as double;
+      final newQty = newQtyByKey[entry.key] ?? 0.0;
+      final deletedQty = oldQty - newQty;
+
+      if (deletedQty > 0.001) {
+        final price = entry.value['price'] as double;
+        final netTotal = entry.value['net_total'] as double;
+        final unitNetPrice = oldQty > 0 ? (netTotal / oldQty) : price;
+        final deletedAmount = deletedQty * unitNetPrice;
+
+        await txn.insert('deleted_cart_items', {
+          'order_id': oldOrderIds.first,
+          'table_id': tableId,
+          'table_name': tableName,
+          'product_id': entry.value['product_id'],
+          'product_name': entry.value['product_name'],
+          'quantity': deletedQty,
+          'price': price,
+          'total_amount': deletedAmount,
+          'deleted_by': deletedBy,
+          'shift_id': shiftId,
+          'business_date': bDate,
+          'created_at': nowIso,
+        });
+      }
+    }
+  }
+
+  Future<bool> reduceSavedItemsOnHeldOrder({
+    required int orderId,
+    required int tableId,
+    required List<OrderItemModel> remainingCartItems,
+    String? deletedBy,
+    int? shiftId,
+  }) async {
+    final db = await _databaseHelper.database;
+
+    return await db.transaction((txn) async {
+      final openOrdersRows = await txn.rawQuery('''
+        SELECT id, discount_amount FROM orders
+        WHERE table_id = ? AND status IN ('OPEN', 'SUSPENDED')
+        ORDER BY id ASC
+      ''', [tableId]);
+
+      final List<int> openOrderIds = openOrdersRows.map((r) => r['id'] as int).toList();
+      if (!openOrderIds.contains(orderId)) {
+        openOrderIds.insert(0, orderId);
+      }
+
+      final placeholders = List.filled(openOrderIds.length, '?').join(',');
+      final oldRows = await txn.rawQuery('''
+        SELECT id, order_id, product_id, price, quantity, COALESCE(discount, 0.0) AS discount
+        FROM order_items
+        WHERE order_id IN ($placeholders)
+        ORDER BY id ASC
+      ''', openOrderIds);
+
+      if (oldRows.isEmpty) return false;
+
+      final Map<String, double> oldQtyByKey = {};
+      for (final row in oldRows) {
+        final pid = row['product_id'] as int;
+        final price = (row['price'] as num? ?? 0.0).toDouble();
+        final qty = (row['quantity'] as num? ?? 0.0).toDouble();
+        final key = '${pid}_${price.toStringAsFixed(2)}';
+        oldQtyByKey[key] = (oldQtyByKey[key] ?? 0.0) + qty;
+      }
+
+      final Map<String, double> remainingQtyByKey = {};
+      for (final item in remainingCartItems) {
+        final key = '${item.productId}_${item.price.toStringAsFixed(2)}';
+        remainingQtyByKey[key] = (remainingQtyByKey[key] ?? 0.0) + item.quantity;
+      }
+
+      bool hasReduction = false;
+      for (final entry in oldQtyByKey.entries) {
+        final rem = remainingQtyByKey[entry.key] ?? 0.0;
+        if (entry.value - rem > 0.001) {
+          hasReduction = true;
+          break;
+        }
+      }
+      if (!hasReduction) return false;
+
+      final bDate = await _getEffectiveBusinessDate(txn, shiftId: shiftId);
+      await _recordDeletedOrderItems(
+        txn,
+        oldOrderIds: openOrderIds,
+        newItems: remainingCartItems,
+        tableId: tableId,
+        deletedBy: deletedBy,
+        shiftId: shiftId,
+        businessDate: bDate,
+      );
+
+      // Update saved order_items quantities down to match remainingQtyByKey (without adding unsaved isNew items)
+      final Map<String, double> allowedRemaining = Map<String, double>.from(remainingQtyByKey);
+      double remainingDbSubtotal = 0.0;
+      int remainingDbCount = 0;
+
+      for (final row in oldRows) {
+        final itemId = row['id'] as int;
+        final pid = row['product_id'] as int;
+        final price = (row['price'] as num? ?? 0.0).toDouble();
+        final oldQty = (row['quantity'] as num? ?? 0.0).toDouble();
+        final discount = (row['discount'] as num? ?? 0.0).toDouble();
+        final key = '${pid}_${price.toStringAsFixed(2)}';
+
+        final avail = allowedRemaining[key] ?? 0.0;
+        if (avail <= 0.001) {
+          await txn.delete('order_items', where: 'id = ?', whereArgs: [itemId]);
+        } else if (avail + 0.001 < oldQty) {
+          final ratio = oldQty > 0 ? (avail / oldQty) : 1.0;
+          final newDisc = discount * ratio;
+          await txn.update(
+            'order_items',
+            {'quantity': avail, 'discount': newDisc},
+            where: 'id = ?',
+            whereArgs: [itemId],
+          );
+          allowedRemaining[key] = 0.0;
+          remainingDbSubtotal += (price * avail) - newDisc;
+          remainingDbCount++;
+        } else {
+          allowedRemaining[key] = avail - oldQty;
+          remainingDbSubtotal += (price * oldQty) - discount;
+          remainingDbCount++;
+        }
+      }
+
+      final primaryOrderId = openOrderIds.first;
+      if (remainingDbCount == 0 && remainingCartItems.isEmpty) {
+        for (final oid in openOrderIds) {
+          await txn.delete('order_items', where: 'order_id = ?', whereArgs: [oid]);
+          await txn.delete('orders', where: 'id = ?', whereArgs: [oid]);
+        }
+        await txn.update(
+          'restaurant_tables',
+          {'status': 0},
+          where: 'id = ?',
+          whereArgs: [tableId],
+        );
+      } else {
+        final discAmount = openOrdersRows.isNotEmpty
+            ? (openOrdersRows.first['discount_amount'] as num? ?? 0.0).toDouble()
+            : 0.0;
+        final newTotal = (remainingDbSubtotal - discAmount).clamp(0.0, double.infinity);
+        await txn.update(
+          'orders',
+          {'subtotal': remainingDbSubtotal, 'total': newTotal},
+          where: 'id = ?',
+          whereArgs: [primaryOrderId],
+        );
+      }
+
+      return true;
+    });
+  }
+
   Future<int> saveOrUpdateTableOrder({
     int? existingOrderId,
     required int tableId,
@@ -269,6 +524,16 @@ class OrdersRepository {
       final List<OrderItemModel> finalItems = List.from(items);
 
       if (finalItems.isEmpty && openOrderIds.isNotEmpty) {
+        final bDate = await _getEffectiveBusinessDate(txn, shiftId: shiftId);
+        await _recordDeletedOrderItems(
+          txn,
+          oldOrderIds: openOrderIds,
+          newItems: const [],
+          tableId: tableId,
+          deletedBy: cashierName,
+          shiftId: shiftId,
+          businessDate: bDate,
+        );
         // If all items were removed from the table order, delete items and cancel open order
         for (final oid in openOrderIds) {
           await txn.delete('order_items', where: 'order_id = ?', whereArgs: [oid]);
@@ -291,6 +556,15 @@ class OrdersRepository {
         final calcSubtotal = calculatedTotal + discountAmount;
 
         final bDate = await _getEffectiveBusinessDate(txn, shiftId: shiftId);
+        await _recordDeletedOrderItems(
+          txn,
+          oldOrderIds: openOrderIds,
+          newItems: finalItems,
+          tableId: tableId,
+          deletedBy: cashierName,
+          shiftId: shiftId,
+          businessDate: bDate,
+        );
         // Update the primary order
         await txn.update(
           'orders',
@@ -395,6 +669,15 @@ class OrdersRepository {
 
       if (existingOrderId != null) {
         orderId = existingOrderId;
+        await _recordDeletedOrderItems(
+          txn,
+          oldOrderIds: [existingOrderId],
+          newItems: items,
+          tableId: tableId,
+          deletedBy: cashierName,
+          shiftId: shiftId,
+          businessDate: bDate,
+        );
         await txn.update(
           'orders',
           {
@@ -487,6 +770,15 @@ class OrdersRepository {
 
       if (existingOrderId != null) {
         orderId = existingOrderId;
+        await _recordDeletedOrderItems(
+          txn,
+          oldOrderIds: [existingOrderId],
+          newItems: items,
+          tableId: tableId,
+          deletedBy: cashierName,
+          shiftId: shiftId,
+          businessDate: bDate,
+        );
         await txn.update(
           'orders',
           {
@@ -795,36 +1087,67 @@ class OrdersRepository {
     String? datePrefix,
     String? fromDate,
     String? toDate,
+    String? orderType,
+    int? selectedCatId,
+    int? selectedProdId,
+    String? afterTimestamp,
+    int? limit,
   }) async {
     final db = await _databaseHelper.database;
     String whereClause = "WHERE o.status = 'COMPLETED'";
     List<dynamic> whereArgs = [];
 
-    final dateCol = "COALESCE(NULLIF(o.business_date, ''), SUBSTR(o.created_at, 1, 10))";
-    if (fromDate != null && fromDate.isNotEmpty && toDate != null && toDate.isNotEmpty) {
-      whereClause += " AND $dateCol >= ? AND $dateCol <= ?";
-      whereArgs.add(fromDate);
-      whereArgs.add(toDate);
-    } else if (datePrefix != null && datePrefix.isNotEmpty) {
-      whereClause += " AND $dateCol LIKE ?";
-      whereArgs.add('$datePrefix%');
+    if (afterTimestamp != null && afterTimestamp.isNotEmpty) {
+      whereClause += " AND o.created_at > ?";
+      whereArgs.add(afterTimestamp);
+    } else {
+      final dateCol = "COALESCE(NULLIF(o.business_date, ''), SUBSTR(o.created_at, 1, 10))";
+      if (fromDate != null && fromDate.isNotEmpty && toDate != null && toDate.isNotEmpty) {
+        whereClause += " AND $dateCol >= ? AND $dateCol <= ?";
+        whereArgs.add(fromDate);
+        whereArgs.add(toDate);
+      } else if (datePrefix != null && datePrefix.isNotEmpty) {
+        whereClause += " AND $dateCol LIKE ?";
+        whereArgs.add('$datePrefix%');
+      }
     }
 
+    if (orderType != null && orderType.isNotEmpty && orderType != 'ALL') {
+      whereClause += " AND o.order_type = ?";
+      whereArgs.add(orderType);
+    }
+
+    if (selectedCatId != null) {
+      whereClause += " AND p.category_id = ?";
+      whereArgs.add(selectedCatId);
+    }
+
+    if (selectedProdId != null) {
+      whereClause += " AND oi.product_id = ?";
+      whereArgs.add(selectedProdId);
+    }
+
+    final limitClause = (limit != null && limit > 0) ? 'LIMIT $limit' : '';
+
     final maps = await db.rawQuery('''
-      SELECT oi.product_id, p.name as product_name, SUM(oi.quantity) as total_qty, SUM(oi.quantity * oi.price) as total_sales
+      SELECT
+        oi.product_id,
+        COALESCE(p.name, 'صنف غير معروف #' || oi.product_id) AS product_name,
+        SUM(oi.quantity) AS total_qty,
+        SUM((oi.price * oi.quantity) - COALESCE(oi.discount, 0)) AS total_sales
       FROM order_items oi
       JOIN orders o ON oi.order_id = o.id
-      JOIN products p ON oi.product_id = p.id
+      LEFT JOIN products p ON oi.product_id = p.id
       $whereClause
-      GROUP BY oi.product_id, p.name
+      GROUP BY oi.product_id, COALESCE(p.name, 'صنف غير معروف #' || oi.product_id)
       ORDER BY total_qty DESC, total_sales DESC
-      LIMIT 10
+      $limitClause
     ''', whereArgs);
 
     return maps.map((m) => TopSellingProduct(
       productId: m['product_id'] as int,
       productName: m['product_name'] as String? ?? 'صنف غير معروف',
-      quantitySold: (m['total_qty'] as num? ?? 0).toInt(),
+      quantitySold: (m['total_qty'] as num? ?? 0.0).toDouble(),
       totalRevenue: (m['total_sales'] as num? ?? 0.0).toDouble(),
     )).toList();
   }
@@ -940,6 +1263,7 @@ class OrdersRepository {
     String? datePrefix,
     String? fromDate,
     String? toDate,
+    String? orderType,
     int? selectedCatId,
     int? selectedProdId,
   }) async {
@@ -955,6 +1279,11 @@ class OrdersRepository {
     } else if (datePrefix != null && datePrefix.isNotEmpty) {
       whereClause += " AND $dateCol LIKE ?";
       whereArgs.add('$datePrefix%');
+    }
+
+    if (orderType != null && orderType.isNotEmpty && orderType != 'ALL') {
+      whereClause += " AND o.order_type = ?";
+      whereArgs.add(orderType);
     }
 
     if (selectedCatId != null) {
@@ -1365,6 +1694,49 @@ class OrdersRepository {
       whereArgs: [orderId],
     );
     return count > 0;
+  }
+
+  Future<List<DeletedCartItemModel>> getDeletedCartItems({
+    String? datePrefix,
+    String? fromDate,
+    String? toDate,
+    String? afterTimestamp,
+    String? selectedCashier,
+  }) async {
+    final db = await _databaseHelper.database;
+    await _ensureDeletedCartItemsTable(db);
+
+    String whereClause = "WHERE 1=1";
+    List<dynamic> whereArgs = [];
+
+    if (afterTimestamp != null && afterTimestamp.isNotEmpty) {
+      whereClause += " AND created_at > ?";
+      whereArgs.add(afterTimestamp);
+    } else {
+      final dateCol = "COALESCE(NULLIF(business_date, ''), SUBSTR(created_at, 1, 10))";
+      if (fromDate != null && fromDate.isNotEmpty && toDate != null && toDate.isNotEmpty) {
+        whereClause += " AND $dateCol >= ? AND $dateCol <= ?";
+        whereArgs.add(fromDate);
+        whereArgs.add(toDate);
+      } else if (datePrefix != null && datePrefix.isNotEmpty) {
+        whereClause += " AND $dateCol LIKE ?";
+        whereArgs.add('$datePrefix%');
+      }
+    }
+
+    if (selectedCashier != null && selectedCashier.isNotEmpty && selectedCashier != 'ALL') {
+      whereClause += " AND deleted_by = ?";
+      whereArgs.add(selectedCashier);
+    }
+
+    final maps = await db.rawQuery('''
+      SELECT *
+      FROM deleted_cart_items
+      $whereClause
+      ORDER BY created_at DESC, id DESC
+    ''', whereArgs);
+
+    return maps.map((m) => DeletedCartItemModel.fromMap(m)).toList();
   }
 
   Future<void> cleanOrphanedOpenTableOrders() async {

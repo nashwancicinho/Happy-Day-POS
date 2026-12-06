@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../database/database_helper.dart';
 import '../../models/restaurant_table.dart';
+import '../auth/auth_provider.dart';
 import '../cashier/cashier_screen.dart';
 import '../settings/settings_provider.dart';
 import 'tables_provider.dart';
@@ -140,16 +141,6 @@ class _OpenSalesScreenState extends State<OpenSalesScreen> {
     }
   }
 
-  double get _totalOpenAmount {
-    return _openSales.fold(0.0, (sum, item) => sum + item.amount);
-  }
-
-  List<OpenTableSale> get _filteredSales {
-    if (_searchQuery.trim().isEmpty) return _openSales;
-    final q = _searchQuery.trim().toLowerCase();
-    return _openSales.where((s) => s.table.name.toLowerCase().contains(q)).toList();
-  }
-
   String _formatAmount(double amount, String currencySym) {
     final formatted = (amount % 1 == 0) ? amount.toInt().toString() : amount.toStringAsFixed(2);
     final withCommas = formatted.replaceAllMapped(
@@ -182,13 +173,17 @@ class _OpenSalesScreenState extends State<OpenSalesScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsProvider>();
+    final authProvider = context.watch<AuthProvider>();
     final isDark = settings.isDarkMode;
     final isEng = settings.isEnglish;
     final currencySym = settings.currencySymbol;
     final primary = AppColors.primary;
 
-    final filtered = _filteredSales;
-    final totalAmount = _totalOpenAmount;
+    final visibleOpenSales = _openSales.where((s) => authProvider.canAccessTable(s.table.id)).toList();
+    final filtered = _searchQuery.trim().isEmpty
+        ? visibleOpenSales
+        : visibleOpenSales.where((s) => s.table.name.toLowerCase().contains(_searchQuery.trim().toLowerCase())).toList();
+    final totalAmount = visibleOpenSales.fold(0.0, (sum, item) => sum + item.amount);
 
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF111827) : const Color(0xFFF8FAFC),

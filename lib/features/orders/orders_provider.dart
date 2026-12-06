@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../models/deleted_cart_item.dart';
 import '../../models/order.dart';
 import '../../models/order_item.dart';
 import 'orders_repository.dart';
@@ -20,6 +21,7 @@ class OrdersProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
 
   String? _lastClosedTimestamp;
+  String? get lastClosedTimestamp => _lastClosedTimestamp;
 
   void resetTodaySession(String closedAtIso) {
     _lastClosedTimestamp = closedAtIso;
@@ -276,11 +278,21 @@ class OrdersProvider extends ChangeNotifier {
     String? datePrefix,
     String? fromDate,
     String? toDate,
+    String? orderType,
+    int? selectedCatId,
+    int? selectedProdId,
+    String? afterTimestamp,
+    int? limit,
   }) async {
     return await _repository.getTopSellingProducts(
       datePrefix: datePrefix,
       fromDate: fromDate,
       toDate: toDate,
+      orderType: orderType,
+      selectedCatId: selectedCatId,
+      selectedProdId: selectedProdId,
+      afterTimestamp: afterTimestamp,
+      limit: limit,
     );
   }
 
@@ -316,6 +328,7 @@ class OrdersProvider extends ChangeNotifier {
     String? datePrefix,
     String? fromDate,
     String? toDate,
+    String? orderType,
     int? selectedCatId,
     int? selectedProdId,
   }) async {
@@ -323,6 +336,7 @@ class OrdersProvider extends ChangeNotifier {
       datePrefix: datePrefix,
       fromDate: fromDate,
       toDate: toDate,
+      orderType: orderType,
       selectedCatId: selectedCatId,
       selectedProdId: selectedProdId,
     );
@@ -412,6 +426,42 @@ class OrdersProvider extends ChangeNotifier {
       await loadOrders();
     }
     return success;
+  }
+
+  Future<bool> reduceSavedItemsOnHeldOrder({
+    required int orderId,
+    required int tableId,
+    required List<OrderItemModel> remainingCartItems,
+    String? deletedBy,
+    int? shiftId,
+  }) async {
+    final updated = await _repository.reduceSavedItemsOnHeldOrder(
+      orderId: orderId,
+      tableId: tableId,
+      remainingCartItems: remainingCartItems,
+      deletedBy: deletedBy,
+      shiftId: shiftId,
+    );
+    if (updated) {
+      await loadOrders();
+    }
+    return updated;
+  }
+
+  Future<List<DeletedCartItemModel>> getDeletedCartItems({
+    String? datePrefix,
+    String? fromDate,
+    String? toDate,
+    String? afterTimestamp,
+    String? selectedCashier,
+  }) async {
+    return await _repository.getDeletedCartItems(
+      datePrefix: datePrefix,
+      fromDate: fromDate,
+      toDate: toDate,
+      afterTimestamp: afterTimestamp,
+      selectedCashier: selectedCashier,
+    );
   }
 
   Future<SessionPeriodInfo> getSessionPeriodInfo({

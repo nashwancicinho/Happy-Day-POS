@@ -860,6 +860,33 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
 
 
 
+  Future<void> _syncHeldTableReductionIfNeeded({int? overrideOrderId}) async {
+    final tableId = widget.selectedTable?.id;
+    final orderId = overrideOrderId ?? _existingOrderId;
+    if (tableId == null || orderId == null) return;
+
+    final ordersProvider = context.read<OrdersProvider>();
+    final tablesProvider = context.read<TablesProvider>();
+    final authProvider = context.read<AuthProvider>();
+    final shiftsProvider = context.read<ShiftsProvider>();
+
+    final updated = await ordersProvider.reduceSavedItemsOnHeldOrder(
+      orderId: orderId,
+      tableId: tableId,
+      remainingCartItems: List<OrderItemModel>.from(_cart),
+      deletedBy: authProvider.currentUserName,
+      shiftId: shiftsProvider.currentShift?.id,
+    );
+    if (updated && mounted) {
+      await tablesProvider.loadTables();
+      if (_cart.isEmpty && mounted) {
+        setState(() {
+          _existingOrderId = null;
+        });
+      }
+    }
+  }
+
   void _updateQuantity(int index, double delta) {
     bool isRemoved = false;
     setState(() {
@@ -876,6 +903,9 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
         );
       }
     });
+    if (delta < 0) {
+      _syncHeldTableReductionIfNeeded();
+    }
     if (isRemoved) {
       SoundService.instance.playDelete();
     } else if (delta > 0) {
@@ -898,17 +928,22 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
       _cart.removeAt(index);
     });
     SoundService.instance.playDelete();
+    await _syncHeldTableReductionIfNeeded();
   }
 
 
-  void _clearCart() {
+  void _clearCart({bool syncHeldTable = false}) {
     final hadItems = _cart.isNotEmpty;
+    final prevOrderId = _existingOrderId;
     setState(() {
       _cart.clear();
       _selectedItemKeys.clear();
       _existingOrderId = null;
       _discountAmount = 0.0;
     });
+    if (syncHeldTable && prevOrderId != null) {
+      _syncHeldTableReductionIfNeeded(overrideOrderId: prevOrderId);
+    }
     if (hadItems) {
       SoundService.instance.playDelete();
     }
@@ -925,6 +960,24 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
   // 1. Hold / Suspend Invoice on Table (تعليق الفاتورة)
   Future<void> _holdOrderOnTable() async {
     if (_cart.isEmpty) {
+      if (widget.selectedTable != null && widget.selectedTable!.id != null) {
+        final ordersProvider = context.read<OrdersProvider>();
+        final authProvider = context.read<AuthProvider>();
+        final shiftsProvider = context.read<ShiftsProvider>();
+        final openOrder = _existingOrderId != null
+            ? OrderModel(id: _existingOrderId, createdAt: '')
+            : await ordersProvider.getOpenOrderByTable(widget.selectedTable!.id!);
+        if (openOrder?.id != null) {
+          await ordersProvider.holdTableOrder(
+            existingOrderId: openOrder!.id,
+            tableId: widget.selectedTable!.id!,
+            items: const [],
+            total: 0.0,
+            cashierName: authProvider.currentUserName,
+            shiftId: shiftsProvider.currentShift?.id,
+          );
+        }
+      }
       // عند الضغط على تعليق الفاتورة لسلة فارغة، إتمام تدفق الرجوع
       _finishOrderFlowNavigation(returnToHome: true);
       return;
@@ -938,12 +991,13 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
       tableName = widget.selectedTable!.name;
     } else {
       final tablesProvider = context.read<TablesProvider>();
+      final authProvider = context.read<AuthProvider>();
       await tablesProvider.loadTables();
       if (!mounted) return;
-      final tables = tablesProvider.tables;
+      final tables = tablesProvider.tables.where((t) => authProvider.canAccessTable(t.id)).toList();
 
       if (tables.isEmpty) {
-        TopNotification.showWarning(context, 'لا توجد طاولات مضافة في النظام لتعليق الفاتورة عليها.');
+        TopNotification.showWarning(context, 'لا توجد طاولات مضافة أو مخصصة لحسابك لتعليق الفاتورة عليها.');
         return;
       }
 
@@ -997,6 +1051,8 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
     if (!mounted) return;
     final ordersProvider = context.read<OrdersProvider>();
     final settingsProvider = context.read<SettingsProvider>();
+    final authProvider = context.read<AuthProvider>();
+    final shiftsProvider = context.read<ShiftsProvider>();
 
     int? effectiveOrderId = _existingOrderId;
     if (effectiveOrderId == null) {
@@ -1015,6 +1071,8 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
       discountAmount: _discountAmount,
       total: _totalAmount,
       status: 'OPEN',
+      cashierName: authProvider.currentUserName,
+      shiftId: shiftsProvider.currentShift?.id,
     );
 
     if (mounted) {
@@ -1029,6 +1087,7 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
     final heldOrder = OrderModel(
       id: orderId,
       tableId: tableId,
+      cashierName: authProvider.currentUserName,
       orderType: widget.selectedTable != null ? 'DINE_IN' : 'TAKEAWAY',
       subtotal: _subtotalAmount,
       total: _totalAmount,
@@ -1732,8 +1791,11 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
     RestaurantTable? sourceTable = widget.selectedTable;
 
     // If no table was passed directly into cashier screen
+    final authProviderForTables = context.read<AuthProvider>();
     if (sourceTable == null) {
-      final occupiedTables = tablesProvider.tables.where((t) => t.status == 1).toList();
+      final occupiedTables = tablesProvider.tables
+          .where((t) => t.status == 1 && authProviderForTables.canAccessTable(t.id))
+          .toList();
       if (occupiedTables.isEmpty) {
         TopNotification.showWarning(context, 'لا توجد طاولات مشغولة حالياً لتحويلها.');
         return;
@@ -1806,7 +1868,9 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
 
     if (!mounted) return;
 
-    final availableTargetTables = tablesProvider.tables.where((t) => t.id != sourceTable!.id).toList();
+    final availableTargetTables = tablesProvider.tables
+        .where((t) => t.id != sourceTable!.id && authProviderForTables.canAccessTable(t.id))
+        .toList();
     if (availableTargetTables.isEmpty) {
       TopNotification.showWarning(context, 'لا توجد طاولات أخرى متاحة للتحويل إليها.');
       return;
@@ -2609,7 +2673,7 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
                                   tooltip: isEng ? 'Clear Cart' : 'تفريغ السلة',
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(),
-                                  onPressed: _clearCart,
+                                  onPressed: () => _clearCart(syncHeldTable: true),
                                 ),
                               ],
                             ],

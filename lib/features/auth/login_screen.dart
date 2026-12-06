@@ -9,6 +9,8 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/top_notification.dart';
 import '../../models/user.dart';
 import '../settings/settings_provider.dart';
+import '../tables/tables_provider.dart';
+import '../users/table_permissions_picker.dart';
 import 'auth_provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -627,9 +629,12 @@ class _LoginScreenState extends State<LoginScreen> with WindowListener {
     }
   }
 
-  void _showAddUserDialog() {
+  Future<void> _showAddUserDialog() async {
     final isEng = context.read<SettingsProvider>().isEnglish;
     final authProvider = context.read<AuthProvider>();
+    final tablesProvider = context.read<TablesProvider>();
+    await tablesProvider.loadTables();
+    if (!mounted) return;
 
     // Deduplicate manager list to avoid dropdown key conflicts
     final uniqueManagersMap = <String, UserModel>{};
@@ -645,6 +650,7 @@ class _LoginScreenState extends State<LoginScreen> with WindowListener {
     final newUsernameController = TextEditingController();
     final newUserPasswordController = TextEditingController();
     String selectedRole = 'كاشير';
+    List<int>? selectedTableIds;
 
     showDialog(
       context: context,
@@ -805,6 +811,10 @@ class _LoginScreenState extends State<LoginScreen> with WindowListener {
                             child: Text(isEng ? 'Cashier (Sales Only)' : 'كاشير (صلاحية بيع فقط)'),
                           ),
                           DropdownMenuItem(
+                            value: 'كابتن الصالة',
+                            child: Text(isEng ? 'Floor Captain (Hall Tables)' : 'كابتن الصالة (طاولات الصالة)'),
+                          ),
+                          DropdownMenuItem(
                             value: 'مدير',
                             child: Text(isEng ? 'Manager (Full Admin Access)' : 'مدير (صلاحية كاملة)'),
                           ),
@@ -813,10 +823,27 @@ class _LoginScreenState extends State<LoginScreen> with WindowListener {
                           if (val != null) {
                             setState(() {
                               selectedRole = val;
+                              if (val == 'مدير') {
+                                selectedTableIds = null;
+                              }
                             });
                           }
                         },
                       ),
+                      if (selectedRole == 'كابتن الصالة') ...[
+                        const SizedBox(height: 14),
+                        TablePermissionsPicker(
+                          tables: tablesProvider.tables,
+                          floors: tablesProvider.floors,
+                          selectedTableIds: selectedTableIds,
+                          isEng: isEng,
+                          onChanged: (next) {
+                            setState(() {
+                              selectedTableIds = next;
+                            });
+                          },
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -863,6 +890,7 @@ class _LoginScreenState extends State<LoginScreen> with WindowListener {
                           username: newUsername,
                           password: newUserPassword,
                           role: selectedRole,
+                          allowedTableIds: selectedRole == 'مدير' ? null : selectedTableIds,
                         ),
                       );
 

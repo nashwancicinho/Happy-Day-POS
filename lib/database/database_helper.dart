@@ -81,6 +81,7 @@ class DatabaseHelper {
     } catch (_) {}
 
     await _addColumnIfMissing(db, 'users', 'permissions', 'TEXT');
+    await _addColumnIfMissing(db, 'users', 'allowed_table_ids', 'TEXT');
     await _addColumnIfMissing(db, 'orders', 'customer_phone', 'TEXT');
 
     await _addColumnIfMissing(db, 'orders', 'customer_address', 'TEXT');
@@ -350,6 +351,27 @@ class DatabaseHelper {
     } catch (_) {}
 
     await _addColumnIfMissing(db, 'purchase_items', 'raw_material_id', 'INTEGER');
+
+    // Deleted Cart / Table Items table (tracks items deleted after holding/suspending an order)
+    try {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS deleted_cart_items(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER,
+          table_id INTEGER,
+          table_name TEXT,
+          product_id INTEGER NOT NULL,
+          product_name TEXT NOT NULL,
+          quantity REAL NOT NULL,
+          price REAL NOT NULL,
+          total_amount REAL NOT NULL,
+          deleted_by TEXT,
+          shift_id INTEGER,
+          business_date TEXT,
+          created_at TEXT NOT NULL
+        );
+      ''');
+    } catch (_) {}
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -578,6 +600,7 @@ class DatabaseHelper {
     await db.transaction((txn) async {
       await txn.delete('order_items');
       await txn.delete('orders');
+      await txn.delete('deleted_cart_items');
       await txn.delete('daily_treasury');
       await txn.delete('treasury_transactions');
       await txn.delete('other_expenses');
@@ -608,6 +631,7 @@ class DatabaseHelper {
     await db.transaction((txn) async {
       await txn.delete('order_items');
       await txn.delete('orders');
+      await txn.delete('deleted_cart_items');
       await txn.delete('products');
       await txn.delete('categories');
       await txn.delete('cash_transactions');

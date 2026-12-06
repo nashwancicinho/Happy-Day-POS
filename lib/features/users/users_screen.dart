@@ -7,6 +7,8 @@ import '../../models/user.dart';
 import '../auth/auth_provider.dart';
 import '../settings/settings_provider.dart';
 import '../settings/cashier_permissions_card.dart';
+import '../tables/tables_provider.dart';
+import 'table_permissions_picker.dart';
 
 import '../payroll/payroll_screen.dart';
 
@@ -59,6 +61,7 @@ class UsersScreen extends StatelessWidget {
       if (!isEng) return role;
       if (role == 'مالك البرنامج') return 'Software Owner';
       if (role == 'مدير') return 'Restaurant Manager';
+      if (role == 'كابتن الصالة') return 'Floor Captain';
       if (role == 'كاشير') return 'Cashier';
       return role;
     }
@@ -141,7 +144,9 @@ class UsersScreen extends StatelessWidget {
                         Text(
                           authProvider.isManager
                               ? (isEng ? 'You are logged in with Manager privileges' : 'أنت مسجل الدخول بصلاحية مدير')
-                              : (isEng ? 'You are logged in with Cashier privileges' : 'أنت مسجل الدخول بصلاحية كاشير'),
+                              : (authProvider.isFloorCaptain
+                                  ? (isEng ? 'You are logged in as Floor Captain' : 'أنت مسجل الدخول بصلاحية كابتن الصالة')
+                                  : (isEng ? 'You are logged in with Cashier privileges' : 'أنت مسجل الدخول بصلاحية كاشير')),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 16,
@@ -213,13 +218,23 @@ class UsersScreen extends StatelessWidget {
                             leading: CircleAvatar(
                               radius: 24,
                               backgroundColor: isDark
-                                  ? (user.isManager ? Colors.purple.shade900.withValues(alpha: 0.35) : Colors.blue.shade900.withValues(alpha: 0.35))
-                                  : (user.isManager ? Colors.purple.shade100 : Colors.blue.shade100),
+                                  ? (user.isManager
+                                      ? Colors.purple.shade900.withValues(alpha: 0.35)
+                                      : (user.isFloorCaptain ? Colors.teal.shade900.withValues(alpha: 0.35) : Colors.blue.shade900.withValues(alpha: 0.35)))
+                                  : (user.isManager
+                                      ? Colors.purple.shade100
+                                      : (user.isFloorCaptain ? Colors.teal.shade100 : Colors.blue.shade100)),
                               child: Icon(
-                                user.isManager ? Icons.admin_panel_settings : Icons.person,
+                                user.isManager
+                                    ? Icons.admin_panel_settings
+                                    : (user.isFloorCaptain ? Icons.table_restaurant_rounded : Icons.person),
                                 color: isDark
-                                    ? (user.isManager ? Colors.purple.shade200 : Colors.blue.shade200)
-                                    : (user.isManager ? Colors.purple.shade900 : Colors.blue.shade900),
+                                    ? (user.isManager
+                                        ? Colors.purple.shade200
+                                        : (user.isFloorCaptain ? Colors.teal.shade200 : Colors.blue.shade200))
+                                    : (user.isManager
+                                        ? Colors.purple.shade900
+                                        : (user.isFloorCaptain ? Colors.teal.shade900 : Colors.blue.shade900)),
                               ),
                             ),
                             title: Row(
@@ -246,10 +261,33 @@ class UsersScreen extends StatelessWidget {
                             ),
                             subtitle: Padding(
                               padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                isEng
-                                    ? 'PIN Code: ••••••  |  Role: ${formatRole(user.role)}'
-                                    : 'الرمز السري: ••••••  |  الدور: ${user.role}',
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isEng
+                                        ? 'PIN Code: ••••••  |  Role: ${formatRole(user.role)}'
+                                        : 'الرمز السري: ••••••  |  الدور: ${user.role}',
+                                  ),
+                                  if (!user.isManager && (user.isFloorCaptain || user.allowedTableIds != null))
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        user.allowedTableIds == null
+                                            ? (isEng ? 'Allowed Tables: All Tables' : 'صلاحية الطاولات: جميع الطاولات')
+                                            : (isEng
+                                                ? 'Allowed Tables: ${user.allowedTableIds!.length} tables'
+                                                : 'صلاحية الطاولات: ${user.allowedTableIds!.length} طاولة مخصصة'),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: user.allowedTableIds != null && user.allowedTableIds!.isEmpty
+                                              ? Colors.red.shade600
+                                              : Colors.teal.shade700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                             trailing: Row(
@@ -258,17 +296,40 @@ class UsersScreen extends StatelessWidget {
                                 Chip(
                                   label: Text(formatRole(user.role)),
                                   backgroundColor: isDark
-                                      ? (user.isManager ? Colors.purple.shade900.withValues(alpha: 0.3) : Colors.blue.shade900.withValues(alpha: 0.3))
-                                      : (user.isManager ? Colors.purple.shade50 : Colors.blue.shade50),
+                                      ? (user.isManager
+                                          ? Colors.purple.shade900.withValues(alpha: 0.3)
+                                          : (user.isFloorCaptain ? Colors.teal.shade900.withValues(alpha: 0.3) : Colors.blue.shade900.withValues(alpha: 0.3)))
+                                      : (user.isManager
+                                          ? Colors.purple.shade50
+                                          : (user.isFloorCaptain ? Colors.teal.shade50 : Colors.blue.shade50)),
                                   labelStyle: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: isDark
-                                        ? (user.isManager ? Colors.purple.shade200 : Colors.blue.shade200)
-                                        : (user.isManager ? Colors.purple.shade900 : Colors.blue.shade900),
+                                        ? (user.isManager
+                                            ? Colors.purple.shade200
+                                            : (user.isFloorCaptain ? Colors.teal.shade200 : Colors.blue.shade200))
+                                        : (user.isManager
+                                            ? Colors.purple.shade900
+                                            : (user.isFloorCaptain ? Colors.teal.shade900 : Colors.blue.shade900)),
                                   ),
                                 ),
-                                if (authProvider.isManager && user.role == 'كاشير') ...[
+                                if (authProvider.isManager && !user.isManager) ...[
                                   const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.teal.shade700,
+                                      side: BorderSide(color: Colors.teal.shade400),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    onPressed: () => _showEditAllowedTablesDialog(context, authProvider, user),
+                                    icon: const Icon(Icons.table_restaurant, size: 16),
+                                    label: Text(
+                                      isEng ? 'Tables' : 'الطاولات',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -302,7 +363,81 @@ class UsersScreen extends StatelessWidget {
     );
   }
 
-  void _handleAddUser(BuildContext context, AuthProvider authProvider) {
+  Future<void> _showEditAllowedTablesDialog(
+    BuildContext context,
+    AuthProvider authProvider,
+    UserModel user,
+  ) async {
+    final isEng = context.read<SettingsProvider>().isEnglish;
+    final tablesProvider = context.read<TablesProvider>();
+    await tablesProvider.loadTables();
+    if (!context.mounted) return;
+
+    List<int>? selectedTableIds = user.allowedTableIds != null ? List<int>.from(user.allowedTableIds!) : null;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setState) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: Row(
+              children: [
+                Icon(Icons.table_restaurant_rounded, color: Colors.teal.shade700),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isEng ? 'Tables for ${user.username}' : 'تحديد الطاولات الظاهرة للمستخدم (${user.username})',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: TablePermissionsPicker(
+                  tables: tablesProvider.tables,
+                  floors: tablesProvider.floors,
+                  selectedTableIds: selectedTableIds,
+                  isEng: isEng,
+                  onChanged: (next) {
+                    setState(() {
+                      selectedTableIds = next;
+                    });
+                  },
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(isEng ? 'Cancel' : 'إلغاء'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade700),
+                icon: const Icon(Icons.save, color: Colors.white, size: 18),
+                label: Text(isEng ? 'Save Tables' : 'حفظ صلاحيات الطاولات', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                onPressed: () async {
+                  if (user.id == null) return;
+                  await authProvider.updateUserAllowedTables(user.id!, selectedTableIds);
+                  if (context.mounted) {
+                    Navigator.pop(ctx);
+                    TopNotification.showSuccess(
+                      context,
+                      isEng ? 'Table permissions updated!' : 'تم تحديث صلاحيات الطاولات للمستخدم بنجاح ✅',
+                    );
+                  }
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _handleAddUser(BuildContext context, AuthProvider authProvider) async {
     final isEng = context.read<SettingsProvider>().isEnglish;
     if (!authProvider.isManager) {
       TopNotification.showError(
@@ -314,9 +449,14 @@ class UsersScreen extends StatelessWidget {
       return;
     }
 
+    final tablesProvider = context.read<TablesProvider>();
+    await tablesProvider.loadTables();
+    if (!context.mounted) return;
+
     final usernameController = TextEditingController();
     final passwordController = TextEditingController();
     String selectedRole = 'كاشير';
+    List<int>? selectedTableIds;
 
     showDialog(
       context: context,
@@ -326,39 +466,66 @@ class UsersScreen extends StatelessWidget {
             return AlertDialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               title: Text(isEng ? 'Add New User' : 'إضافة مستخدم جديد'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: usernameController,
-                    decoration: InputDecoration(
-                      labelText: isEng ? 'Username *' : 'اسم المستخدم *',
-                      prefixIcon: const Icon(Icons.person),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: passwordController,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: isEng ? 'PIN Code / Password *' : 'الرقم السري *',
-                      prefixIcon: const Icon(Icons.lock),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedRole,
-                    decoration: InputDecoration(labelText: isEng ? 'Permission Role' : 'نوع الصلاحية'),
-                    items: [
-                      DropdownMenuItem(value: 'كاشير', child: Text(isEng ? 'Cashier (Sales Only)' : 'كاشير (صلاحية بيع فقط)')),
-                      DropdownMenuItem(value: 'مدير', child: Text(isEng ? 'Manager (Full Admin Access)' : 'مدير (صلاحية كاملة)')),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: usernameController,
+                        decoration: InputDecoration(
+                          labelText: isEng ? 'Username *' : 'اسم المستخدم *',
+                          prefixIcon: const Icon(Icons.person),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: passwordController,
+                        obscureText: true,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: isEng ? 'PIN Code / Password *' : 'الرقم السري *',
+                          prefixIcon: const Icon(Icons.lock),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedRole,
+                        decoration: InputDecoration(labelText: isEng ? 'Permission Role' : 'نوع الصلاحية'),
+                        items: [
+                          DropdownMenuItem(value: 'كاشير', child: Text(isEng ? 'Cashier (Sales Only)' : 'كاشير (صلاحية بيع فقط)')),
+                          DropdownMenuItem(value: 'كابتن الصالة', child: Text(isEng ? 'Floor Captain (Hall Tables)' : 'كابتن الصالة (طاولات الصالة)')),
+                          DropdownMenuItem(value: 'مدير', child: Text(isEng ? 'Manager (Full Admin Access)' : 'مدير (صلاحية كاملة)')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() {
+                              selectedRole = val;
+                              if (val == 'مدير') {
+                                selectedTableIds = null;
+                              }
+                            });
+                          }
+                        },
+                      ),
+                      if (selectedRole == 'كابتن الصالة') ...[
+                        const SizedBox(height: 14),
+                        TablePermissionsPicker(
+                          tables: tablesProvider.tables,
+                          floors: tablesProvider.floors,
+                          selectedTableIds: selectedTableIds,
+                          isEng: isEng,
+                          onChanged: (next) {
+                            setState(() {
+                              selectedTableIds = next;
+                            });
+                          },
+                        ),
+                      ],
                     ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => selectedRole = val);
-                    },
                   ),
-                ],
+                ),
               ),
               actions: [
                 TextButton(
@@ -383,6 +550,7 @@ class UsersScreen extends StatelessWidget {
                         username: username,
                         password: password,
                         role: selectedRole,
+                        allowedTableIds: selectedRole == 'مدير' ? null : selectedTableIds,
                       ));
                       if (context.mounted) {
                         Navigator.pop(ctx);

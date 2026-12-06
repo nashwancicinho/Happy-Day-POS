@@ -4,6 +4,8 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/top_notification.dart';
 import '../../models/user.dart';
 import '../auth/auth_provider.dart';
+import '../tables/tables_provider.dart';
+import '../users/table_permissions_picker.dart';
 import 'settings_provider.dart';
 
 class CashierPermissionsCard extends StatefulWidget {
@@ -104,8 +106,9 @@ class _CashierPermissionsCardState extends State<CashierPermissionsCard> {
     final authProvider = context.watch<AuthProvider>();
     final isEng = settingsProvider.isEnglish;
 
-    final cashierUsers = authProvider.users.where((u) => u.role == 'كاشير').toList();
+    final cashierUsers = authProvider.users.where((u) => !u.isManager).toList();
     final selectedUser = _getSelectedUser(authProvider);
+    final tablesProvider = context.watch<TablesProvider>();
 
     final List<Map<String, dynamic>> screenPermissions = [
       {
@@ -305,7 +308,7 @@ class _CashierPermissionsCardState extends State<CashierPermissionsCard> {
                               const Icon(Icons.person, color: Colors.blue, size: 20),
                               const SizedBox(width: 10),
                               Text(
-                                '${user.username} (كاشير مخصص)',
+                                '${user.username} (${user.isFloorCaptain ? (isEng ? 'Floor Captain' : 'كابتن الصالة') : (isEng ? 'Cashier' : 'كاشير مخصص')})',
                                 style: const TextStyle(fontWeight: FontWeight.bold),
                               ),
                               if (user.permissions != null) ...[
@@ -534,6 +537,19 @@ class _CashierPermissionsCardState extends State<CashierPermissionsCard> {
                 ),
               );
             }),
+
+            if (selectedUser != null && selectedUser.id != null) ...[
+              const SizedBox(height: 24),
+              TablePermissionsPicker(
+                tables: tablesProvider.tables,
+                floors: tablesProvider.floors,
+                selectedTableIds: selectedUser.allowedTableIds,
+                isEng: isEng,
+                onChanged: (next) {
+                  authProvider.updateUserAllowedTables(selectedUser.id!, next);
+                },
+              ),
+            ],
           ],
         ),
       ),
