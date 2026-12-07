@@ -40,6 +40,7 @@ class UserModel {
     bool? isActive,
     String? createdAt,
     Map<String, bool>? permissions,
+    bool clearPermissions = false,
     List<int>? allowedTableIds,
     bool clearAllowedTables = false,
   }) {
@@ -50,7 +51,7 @@ class UserModel {
       role: role ?? this.role,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
-      permissions: permissions ?? this.permissions,
+      permissions: clearPermissions ? null : (permissions ?? this.permissions),
       allowedTableIds: clearAllowedTables ? null : (allowedTableIds ?? this.allowedTableIds),
     );
   }

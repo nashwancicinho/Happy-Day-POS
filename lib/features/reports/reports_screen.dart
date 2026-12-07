@@ -134,6 +134,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Future<void> _generateAndLoadReport() async {
+    final canViewProfitReports = context.read<AuthProvider>().hasPermission(context, 'perm_cashier_view_profit_reports');
+    if (!canViewProfitReports && _selectedReportType != 'cashier') {
+      _selectedReportType = 'cashier';
+    }
+
     setState(() {
       _isLoadingReportData = true;
     });
@@ -812,13 +817,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
     final isEng = context.watch<SettingsProvider>().isEnglish;
-
-    // If logged in as Cashier, show clean Access Denied screen:
-    if (!authProvider.isManager) {
-      return _buildAccessDeniedScreen(context);
-    }
 
     return Scaffold(
       appBar: AppBar(
@@ -1120,6 +1119,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           // Category Selector Dropdown
                           Expanded(
                             child: DropdownButtonFormField<int?>(
+                              isExpanded: true,
                               initialValue: _selectedCatId,
                               decoration: InputDecoration(
                                 labelText: isEng ? 'Selected Category' : 'التصنيف المحدد',
@@ -1151,6 +1151,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           // Product Selector Dropdown
                           Expanded(
                             child: DropdownButtonFormField<int?>(
+                              isExpanded: true,
                               initialValue: _selectedProdId,
                               decoration: InputDecoration(
                                 labelText: isEng ? 'Selected Item / Product' : 'الصنف / المنتج المحدد',
@@ -1239,10 +1240,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final primaryColor = Theme.of(context).primaryColor;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isEng = context.watch<SettingsProvider>().isEnglish;
-    final isSelected = _selectedReportType == typeKey;
     final authProvider = context.watch<AuthProvider>();
     final canViewProfitReports = authProvider.hasPermission(context, 'perm_cashier_view_profit_reports');
     final isDisabled = isManagerOnly && !canViewProfitReports;
+    final effectiveReportType = (!canViewProfitReports && _selectedReportType != 'cashier') ? 'cashier' : _selectedReportType;
+    final isSelected = effectiveReportType == typeKey;
 
     return ChoiceChip(
       avatar: Icon(
@@ -3387,62 +3389,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
               if (onTap != null)
                 Icon(Icons.arrow_forward_ios_rounded, size: 14, color: color),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAccessDeniedScreen(BuildContext context) {
-    final isEng = context.watch<SettingsProvider>().isEnglish;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(isEng ? 'Reports & Analytics Center' : 'مركز التقارير والمبيعات'),
-        centerTitle: true,
-      ),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 450),
-            child: Card(
-              elevation: 4,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-              child: Padding(
-                padding: const EdgeInsets.all(32.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const CircleAvatar(
-                      radius: 38,
-                      backgroundColor: Colors.redAccent,
-                      child: Icon(Icons.block, size: 42, color: Colors.white),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      isEng ? 'Section Restricted for Cashiers' : 'قسم غير متاح للكاشير',
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.red),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      isEng
-                          ? 'Sorry, reports and financial analytics section is restricted to System Manager privileges only.'
-                          : 'عذراً، قسم التقارير والبيانات المالية مخصص لصلاحيات المدير فقط ولا يتاح لحسابات الكاشيرية.',
-                      style: TextStyle(fontSize: 14, color: isDark ? Colors.white70 : Colors.black87, height: 1.5),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      isEng ? 'Please log in with Manager account to access reports.' : 'يرجى تسجيل الدخول بحساب المدير للوصول واطلاع التقارير.',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            ),
           ),
         ),
       ),

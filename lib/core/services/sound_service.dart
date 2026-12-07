@@ -14,7 +14,8 @@ class SoundService {
 
   bool isEnabled = true;
 
-  final AudioPlayer _player = AudioPlayer()..setReleaseMode(ReleaseMode.stop);
+  AudioPlayer? _player;
+  AudioPlayer get _audioPlayer => _player ??= AudioPlayer()..setReleaseMode(ReleaseMode.stop);
 
   Future<void> playBeep() => play(PosSound.beep);
   Future<void> playCashRegister() => play(PosSound.cashRegister);
@@ -39,8 +40,8 @@ class SoundService {
           assetName = 'sounds/warning.wav';
           break;
       }
-      await _player.stop();
-      await _player.play(AssetSource(assetName));
+      await _audioPlayer.stop();
+      await _audioPlayer.play(AssetSource(assetName));
     } catch (e) {
       debugPrint('SoundService error playing $sound: $e');
     }

@@ -351,6 +351,7 @@ class _DashboardLayoutState extends State<DashboardLayout> with WindowListener {
 
     // 1. Check if user is logged in. If not, show LoginScreen
     if (!authProvider.isLoggedIn) {
+      _initialModeSet = false;
       return const LoginScreen();
     }
 
@@ -690,14 +691,16 @@ class _DashboardLayoutState extends State<DashboardLayout> with WindowListener {
       case 7:
         return 'perm_cashier_access_settings';
       case 8:
-        return 'perm_cashier_access_debts';
+        return 'perm_cashier_access_settings';
       case 9:
-        return 'perm_cashier_access_settings';
+        return 'perm_cashier_access_debts';
       case 10:
-        return 'perm_cashier_access_reports';
-      case 11:
         return 'perm_cashier_access_settings';
+      case 11:
+        return 'perm_cashier_access_reports';
       case 12:
+        return 'perm_cashier_access_settings';
+      case 13:
         return 'perm_cashier_access_day_closing';
       case 15:
         return 'perm_cashier_access_settings';

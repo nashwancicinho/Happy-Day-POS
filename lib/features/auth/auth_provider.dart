@@ -47,7 +47,10 @@ class AuthProvider extends ChangeNotifier {
       );
       await loadUsers();
       if (_currentUser?.id == userId) {
-        _currentUser = _currentUser?.copyWith(permissions: permissions);
+        _currentUser = _currentUser?.copyWith(
+          permissions: permissions,
+          clearPermissions: permissions == null,
+        );
       }
       notifyListeners();
       return true;
