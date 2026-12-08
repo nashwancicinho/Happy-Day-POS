@@ -395,18 +395,6 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
       customRows.add(['ملاحظات الإغلاق والتصفية', '-', notes]);
     }
 
-    if (deletedCartItems.isNotEmpty) {
-      customRows.add(['--- تفاصيل المواد المحذوفة من السلة / الطاولات ---', '---', '---']);
-      for (final d in deletedCartItems) {
-        final tableLabel = (d.tableName != null && d.tableName!.isNotEmpty) ? ' (${d.tableName})' : '';
-        customRows.add([
-          '${d.productName}$tableLabel',
-          'كمية: ${d.formattedQuantity}',
-          '${d.totalAmount.toStringAsFixed(0)} $currencySym',
-        ]);
-      }
-    }
-
     final success = await PrintService.printReport(
       reportTitle: 'تقرير الملخص العام والمالي الشامل 🔒',
       dateRangeText: closingTime,

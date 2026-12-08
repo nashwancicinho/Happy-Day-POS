@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:happy_day_pos/core/services/print_service.dart';
 import 'package:happy_day_pos/database/database_helper.dart';
 import 'package:happy_day_pos/features/orders/orders_repository.dart';
+import 'package:happy_day_pos/features/settings/settings_provider.dart';
 import 'package:happy_day_pos/models/order_item.dart';
 
 void main() {
@@ -209,5 +211,26 @@ void main() {
 
     final totalDeletedAmount = deletedItems.fold(0.0, (sum, d) => sum + d.totalAmount);
     expect(totalDeletedAmount, equals(11000.0));
+  });
+
+  test('PrintService.buildReportPdfBytes generates daily report PDF with summary-only deleted items row', () async {
+    final settings = SettingsProvider();
+    final pdfBytes = await PrintService.buildReportPdfBytes(
+      reportTitle: 'التقرير اليومي',
+      dateRangeText: 'اليوم',
+      generatedBy: 'أحمد',
+      totalSales: 50000,
+      totalExpenses: 5000,
+      totalOrders: 10,
+      netProfit: 45000,
+      deletedCartCount: 3,
+      deletedCartTotal: 11000,
+      productBreakdown: const [
+        {'name': 'بيتزا', 'qty': 2, 'total': 20000},
+      ],
+      settings: settings,
+    );
+
+    expect(pdfBytes, isNotEmpty);
   });
 }

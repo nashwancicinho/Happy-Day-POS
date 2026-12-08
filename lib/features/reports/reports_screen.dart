@@ -1332,12 +1332,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
     // Deleted Cart / Table Items Summary
     final totalDeletedCartAmount = _deletedCartItems.fold(0.0, (sum, d) => sum + d.totalAmount);
     final totalDeletedCartCount = _deletedCartItems.length;
-    final deletedCartBreakdownList = _deletedCartItems.map((d) => {
-      'name': d.productName,
-      'tableName': d.tableName ?? (d.tableId != null ? 'طاولة ${d.tableId}' : ''),
-      'qty': d.quantity,
-      'total': d.totalAmount,
-    }).toList();
 
     // Filtered products list for product breakdown
     List<TopSellingProduct> displayProducts = _topSellingProducts;
@@ -1429,7 +1423,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       dayClosingTime: dayCloseTimeStr,
                       deletedCartTotal: totalDeletedCartAmount,
                       deletedCartCount: totalDeletedCartCount,
-                      deletedCartBreakdown: deletedCartBreakdownList,
                       settings: settingsProvider,
                     );
 
@@ -1564,7 +1557,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       dayClosingTime: dayCloseTimeStr,
                       deletedCartTotal: totalDeletedCartAmount,
                       deletedCartCount: totalDeletedCartCount,
-                      deletedCartBreakdown: deletedCartBreakdownList,
                       settings: settingsProvider,
                     );
 
@@ -1614,7 +1606,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       dayClosingTime: dayCloseTimeStr,
                       deletedCartTotal: totalDeletedCartAmount,
                       deletedCartCount: totalDeletedCartCount,
-                      deletedCartBreakdown: deletedCartBreakdownList,
                       settings: settingsProvider,
                     );
 
@@ -1701,7 +1692,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     dayClosingTime: dayCloseTimeStr,
                     deletedCartTotal: totalDeletedCartAmount,
                     deletedCartCount: totalDeletedCartCount,
-                    deletedCartBreakdown: deletedCartBreakdownList,
                     settings: settingsProvider,
                   );
 
