@@ -277,7 +277,81 @@ void main() {
     expect(savedItems[1].quantity, equals(1.0));
   });
 
-  testWidgets('CashierScreen allows adding tracked product when stock is 0 or negative and keeps repeated additions separate', (tester) async {
+  test('CashierScreen.addItemToCartList merges same-time additions and separates later additions', () {
+    const product = ProductModel(id: 7, name: 'شاي', price: 1000, buyPrice: 400);
+    final List<OrderItemModel> cart = [];
+    final t0 = DateTime(2026, 12, 8, 10, 0, 0);
+
+    // Add same product 4 times at the same time -> single row with quantity 4
+    for (int i = 0; i < 4; i++) {
+      CashierScreen.addItemToCartList(
+        cart: cart,
+        product: product,
+        quantity: 1.0,
+        price: product.price,
+        now: t0.add(Duration(seconds: i)),
+      );
+    }
+
+    expect(cart.length, equals(1));
+    expect(cart.first.quantity, equals(4.0));
+    expect(cart.first.isNew, isTrue);
+
+    // Add same product at a later time (60+ seconds later) -> separate row
+    CashierScreen.addItemToCartList(
+      cart: cart,
+      product: product,
+      quantity: 1.0,
+      price: product.price,
+      now: t0.add(const Duration(seconds: 60)),
+    );
+
+    expect(cart.length, equals(2));
+    expect(cart[0].quantity, equals(4.0));
+    expect(cart[1].quantity, equals(1.0));
+
+    // Adding again immediately after merges into the second row
+    CashierScreen.addItemToCartList(
+      cart: cart,
+      product: product,
+      quantity: 1.0,
+      price: product.price,
+      now: t0.add(const Duration(seconds: 62)),
+    );
+
+    expect(cart.length, equals(2));
+    expect(cart[0].quantity, equals(4.0));
+    expect(cart[1].quantity, equals(2.0));
+
+    // Saved item (isNew: false) must never merge with a later addition even within seconds
+    cart[1] = cart[1].copyWith(isNew: false);
+    CashierScreen.addItemToCartList(
+      cart: cart,
+      product: product,
+      quantity: 1.0,
+      price: product.price,
+      now: t0.add(const Duration(seconds: 65)),
+    );
+
+    expect(cart.length, equals(3));
+    expect(cart[2].quantity, equals(1.0));
+    expect(cart[2].isNew, isTrue);
+
+    // Different notes stay separate even within the same second
+    CashierScreen.addItemToCartList(
+      cart: cart,
+      product: product,
+      quantity: 1.0,
+      price: product.price,
+      notes: 'بدون سكر',
+      now: t0.add(const Duration(seconds: 66)),
+    );
+
+    expect(cart.length, equals(4));
+    expect(cart[3].notes, equals('بدون سكر'));
+  });
+
+  testWidgets('CashierScreen allows adding tracked product when stock is 0 or negative and merges same-time additions', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1920, 1080));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -357,20 +431,19 @@ void main() {
       matching: find.text('شاي سالب'),
     );
 
-    // Tap product when stockQuantity == 0
+    // Tap product 3 times when stockQuantity == 0 -> merges into 1 cart row with quantity 3
+    await tester.tap(productCardFinder);
+    await tester.pump();
+    await tester.tap(productCardFinder);
+    await tester.pump();
     await tester.tap(productCardFinder);
     await tester.pump();
 
-    // Should be added to the cart (quantity 1) instead of being blocked
     expect(find.text('السلة فارغة'), findsNothing);
     expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
 
-    // Tap again to add the same product -> should appear as a SECOND separate row in the cart
-    await tester.tap(productCardFinder);
-    await tester.pump();
-    expect(find.byIcon(Icons.remove_circle_outline), findsNWidgets(2));
-
-    // Verify product in DB can also start negative and still be tapped, appearing as a 3rd separate row
+    // Verify product in DB can also start negative and still be tapped, incrementing the same row to 4
     await tester.runAsync(() async {
       await productsRepo.updateStockQuantity(prodId, -2.0);
       await productsProvider.loadProducts();
@@ -379,7 +452,8 @@ void main() {
 
     await tester.tap(productCardFinder);
     await tester.pump();
-    expect(find.byIcon(Icons.remove_circle_outline), findsNWidgets(3));
+    expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
 
     // Clean up test-created product
     await tester.runAsync(() async {

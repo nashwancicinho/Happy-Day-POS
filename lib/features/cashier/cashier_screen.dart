@@ -31,6 +31,52 @@ import '../../services/local_server_service.dart';
 
 
 class CashierScreen extends StatefulWidget {
+  static const Duration sameBatchMergeWindow = Duration(seconds: 60);
+
+  /// Adds [product] to [cart], merging into the latest matching unsaved entry
+  /// within [sameBatchMergeWindow] and adding a separate row for later entries.
+  static void addItemToCartList({
+    required List<OrderItemModel> cart,
+    required ProductModel product,
+    required double quantity,
+    required double price,
+    String? notes,
+    DateTime? now,
+  }) {
+    final timestamp = now ?? DateTime.now();
+    final normalizedNotes = (notes ?? '').trim();
+    final index = cart.lastIndexWhere((item) {
+      if (!item.isNew) return false;
+      if (item.productId != product.id) return false;
+      if ((item.price - price).abs() >= 0.01) return false;
+      if ((item.notes ?? '').trim() != normalizedNotes) return false;
+      if (item.createdAt == null) return true;
+      final diff = timestamp.difference(item.createdAt!);
+      return !diff.isNegative && diff < sameBatchMergeWindow;
+    });
+
+    if (index >= 0) {
+      final existing = cart[index];
+      cart[index] = existing.copyWith(
+        quantity: existing.quantity + quantity,
+        isNew: true,
+      );
+    } else {
+      cart.add(OrderItemModel(
+        productId: product.id!,
+        productName: product.name,
+        buyPrice: product.buyPrice,
+        quantity: quantity,
+        price: price,
+        notes: notes,
+        printToKitchen: product.printToKitchen,
+        kitchenPrinter: product.kitchenPrinter,
+        createdAt: timestamp,
+        isNew: true,
+      ));
+    }
+  }
+
   final RestaurantTable? selectedTable;
   final String initialOrderType;
   final VoidCallback? onBack;
@@ -208,18 +254,14 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
           '⚠️ الكمية المطلوبة تتجاوز الكمية المتاحة بالمخزن (${product.formattedStockQuantity} ${product.unit})!',
         );
       }
-      _cart.add(OrderItemModel(
-        productId: product.id!,
-        productName: product.name,
-        buyPrice: product.buyPrice,
+      CashierScreen.addItemToCartList(
+        cart: _cart,
+        product: product,
         quantity: quantity,
         price: price,
         notes: notes,
-        printToKitchen: product.printToKitchen,
-        kitchenPrinter: product.kitchenPrinter,
-        createdAt: now,
-        isNew: true,
-      ));
+        now: now,
+      );
     });
     SoundService.instance.playBeep();
     _scrollToBottom();
