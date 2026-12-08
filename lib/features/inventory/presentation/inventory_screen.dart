@@ -571,6 +571,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
+  String _formatQty(double qty) {
+    if (qty.abs() < 0.0005) return '0';
+    return qty.toStringAsFixed(3).replaceAll(RegExp(r'\.?0+$'), '');
+  }
+
   Widget _buildStockQuantityBadge(ProductModel product, bool isEng, String Function(String) formatUnit, bool isDark) {
     if (!product.trackStock) {
       return Container(
@@ -611,7 +616,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
         border: Border.all(color: borderColor),
       ),
       child: Text(
-        '${product.stockQuantity.toStringAsFixed(0)} ${formatUnit(product.unit)}',
+        '${product.formattedStockQuantity} ${formatUnit(product.unit)}',
         style: TextStyle(fontWeight: FontWeight.bold, color: textColor, fontSize: 13),
       ),
     );
@@ -741,7 +746,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ),
                             ),
                             Text(
-                              '${currentQty.toStringAsFixed(0)} ${formatUnit(product.unit)}',
+                              '${_formatQty(currentQty)} ${formatUnit(product.unit)}',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -771,7 +776,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           setDialogState(() {
                             isDirectSetMode = selection.first;
                             if (isDirectSetMode) {
-                              qtyController.text = currentQty.toStringAsFixed(0);
+                              qtyController.text = _formatQty(currentQty);
                             } else {
                               qtyController.text = '10';
                             }
@@ -805,7 +810,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               onPressed: () {
                                 setDialogState(() {
                                   final currentVal = double.tryParse(qtyController.text.trim()) ?? 0.0;
-                                  qtyController.text = (currentVal + addAmount).toStringAsFixed(0);
+                                  qtyController.text = _formatQty(currentVal + addAmount);
                                 });
                               },
                               child: Text('+$addAmount ${formatUnit(product.unit)}'),
@@ -818,7 +823,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       // Quantity Input Field
                       TextField(
                         controller: qtyController,
-                        keyboardType: TextInputType.number,
+                        keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
                         style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                         decoration: InputDecoration(
                           labelText: isDirectSetMode
@@ -877,7 +882,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ),
                             ),
                             Text(
-                              '${newCalculatedQty.toStringAsFixed(0)} ${formatUnit(product.unit)}',
+                              '${_formatQty(newCalculatedQty)} ${formatUnit(product.unit)}',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -931,8 +936,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     TopNotification.showSuccess(
                       context,
                       isEng
-                          ? 'Stock for "${product.name}" updated successfully to ${newCalculatedQty.toStringAsFixed(0)} ${formatUnit(product.unit)}.'
-                          : 'تم تحديث مخزون المادة "${product.name}" بنجاح ليصبح ${newCalculatedQty.toStringAsFixed(0)} ${product.unit}.',
+                          ? 'Stock for "${product.name}" updated successfully to ${_formatQty(newCalculatedQty)} ${formatUnit(product.unit)}.'
+                          : 'تم تحديث مخزون المادة "${product.name}" بنجاح ليصبح ${_formatQty(newCalculatedQty)} ${product.unit}.',
                     );
                   },
                   icon: const Icon(Icons.check_circle, color: Colors.white),
@@ -1029,8 +1034,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           value: p,
                           child: Text(
                             isEng
-                                ? '${p.name} (Current Stock: ${p.stockQuantity.toStringAsFixed(0)} ${formatUnit(p.unit)})'
-                                : '${p.name} (المخزون الحالي: ${p.stockQuantity.toStringAsFixed(0)} ${p.unit})',
+                                ? '${p.name} (Current Stock: ${p.formattedStockQuantity} ${formatUnit(p.unit)})'
+                                : '${p.name} (المخزون الحالي: ${p.formattedStockQuantity} ${p.unit})',
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                           ),

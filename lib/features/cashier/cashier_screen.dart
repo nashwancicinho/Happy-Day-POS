@@ -179,11 +179,6 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
       return;
     }
 
-    if (product.trackStock && product.stockQuantity <= 0) {
-      TopNotification.showWarning(context, '⚠️ تنبيه: مادة "${product.name}" نافدة من المخزن!');
-      return;
-    }
-
     if (product.isWeighted || product.allowPriceChange) {
       _showProductInputDialog(product);
       return;
@@ -204,48 +199,27 @@ class _CashierScreenState extends State<CashierScreen> with WindowListener {
   }) {
     setState(() {
       final now = DateTime.now();
-      final index = _cart.indexWhere((item) {
-        if (!item.isNew) return false;
-        if (item.productId != product.id || item.price != price) return false;
-        if (item.createdAt == null) return true;
-        // Merge only if added within the last 60 seconds (same order action)
-        return now.difference(item.createdAt!).inSeconds < 60;
-      });
-
-      if (index >= 0) {
-        final existing = _cart[index];
-        final newQty = existing.quantity + quantity;
-        if (product.trackStock && newQty > product.stockQuantity) {
-          TopNotification.showWarning(
-            context,
-            '⚠️ الكمية المطلوبة تتجاوز الكمية المتاحة بالمخزن (${product.stockQuantity.toStringAsFixed(0)} ${product.unit})!',
-          );
-        }
-        _cart[index] = existing.copyWith(
-          quantity: newQty,
-          notes: notes ?? existing.notes,
-          isNew: true,
+      final existingCartQty = _cart
+          .where((item) => item.productId == product.id)
+          .fold(0.0, (sum, item) => sum + item.quantity);
+      if (product.trackStock && (existingCartQty + quantity) > product.stockQuantity) {
+        TopNotification.showWarning(
+          context,
+          '⚠️ الكمية المطلوبة تتجاوز الكمية المتاحة بالمخزن (${product.formattedStockQuantity} ${product.unit})!',
         );
-      } else {
-        if (product.trackStock && quantity > product.stockQuantity) {
-          TopNotification.showWarning(
-            context,
-            '⚠️ الكمية المطلوبة تتجاوز الكمية المتاحة بالمخزن (${product.stockQuantity.toStringAsFixed(0)} ${product.unit})!',
-          );
-        }
-        _cart.add(OrderItemModel(
-          productId: product.id!,
-          productName: product.name,
-          buyPrice: product.buyPrice,
-          quantity: quantity,
-          price: price,
-          notes: notes,
-          printToKitchen: product.printToKitchen,
-          kitchenPrinter: product.kitchenPrinter,
-          createdAt: now,
-          isNew: true,
-        ));
       }
+      _cart.add(OrderItemModel(
+        productId: product.id!,
+        productName: product.name,
+        buyPrice: product.buyPrice,
+        quantity: quantity,
+        price: price,
+        notes: notes,
+        printToKitchen: product.printToKitchen,
+        kitchenPrinter: product.kitchenPrinter,
+        createdAt: now,
+        isNew: true,
+      ));
     });
     SoundService.instance.playBeep();
     _scrollToBottom();

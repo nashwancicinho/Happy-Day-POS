@@ -609,27 +609,8 @@ class OrdersRepository {
         orderId = await txn.insert('orders', newOrder.toMap());
       }
 
-      // دمج العناصر المتطابقة (نفس الصنف والسعر والملاحظات وطابعة المطبخ) قبل الحفظ في قاعدة البيانات
-      final List<OrderItemModel> mergedFinalItems = [];
+      // Insert all final items under the primary order without merging separate additions
       for (final item in finalItems) {
-        final idx = mergedFinalItems.indexWhere((m) =>
-          m.productId == item.productId &&
-          (m.price - item.price).abs() < 0.01 &&
-          (m.notes ?? '').trim() == (item.notes ?? '').trim() &&
-          (m.kitchenPrinter ?? '').trim() == (item.kitchenPrinter ?? '').trim()
-        );
-        if (idx >= 0) {
-          final existing = mergedFinalItems[idx];
-          mergedFinalItems[idx] = existing.copyWith(
-            quantity: existing.quantity + item.quantity,
-          );
-        } else {
-          mergedFinalItems.add(item);
-        }
-      }
-
-      // Insert all updated final items under the primary order
-      for (final item in mergedFinalItems) {
         final itemWithOrderId = item.copyWith(orderId: orderId);
         await txn.insert('order_items', itemWithOrderId.toMap());
       }

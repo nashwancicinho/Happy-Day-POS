@@ -350,7 +350,7 @@ class ProductsScreen extends StatelessWidget {
                                                     ),
                                                   ),
                                                   child: Text(
-                                                    '${product.stockQuantity.toStringAsFixed(0)} ${formatUnit(product.unit)}',
+                                                    '${product.formattedStockQuantity} ${formatUnit(product.unit)}',
                                                     style: TextStyle(
                                                       fontSize: 11,
                                                       fontWeight: FontWeight.bold,
@@ -442,7 +442,7 @@ class ProductsScreen extends StatelessWidget {
     final barcodeController = TextEditingController(text: product?.barcode ?? '');
     final buyPriceController = TextEditingController(text: product != null ? product.buyPrice.toStringAsFixed(0) : '0');
     final sellPriceController = TextEditingController(text: product != null ? product.price.toStringAsFixed(0) : '');
-    final stockController = TextEditingController(text: product != null ? product.stockQuantity.toStringAsFixed(0) : '100');
+    final stockController = TextEditingController(text: product != null ? product.formattedStockQuantity : '100');
     final minStockController = TextEditingController(text: product != null ? product.minStock.toStringAsFixed(0) : '5');
 
     int? selectedCatId = product?.categoryId;
@@ -1072,7 +1072,7 @@ class ProductsScreen extends StatelessWidget {
                                   Expanded(
                                     child: TextField(
                                       controller: stockController,
-                                      keyboardType: TextInputType.number,
+                                      keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
                                       style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                                       decoration: InputDecoration(
                                         labelText: isEng ? 'Available Stock Qty' : 'الكمية المتاحة بالمخزن',

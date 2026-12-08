@@ -44,6 +44,11 @@ class ProductModel {
   bool get isLowStock => trackStock && stockQuantity <= minStock;
   double get profitMargin => price - buyPrice;
 
+  String get formattedStockQuantity {
+    if (stockQuantity.abs() < 0.0005) return '0';
+    return stockQuantity.toStringAsFixed(3).replaceAll(RegExp(r'\.?0+$'), '');
+  }
+
   ProductModel copyWith({
     int? id,
     int? categoryId,

@@ -309,7 +309,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                         style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
                                       ),
                                       Text(
-                                        'المخزون الحالي: ${p.stockQuantity.toStringAsFixed(0)} ${p.unit}',
+                                        'المخزون الحالي: ${p.formattedStockQuantity} ${p.unit}',
                                         style: TextStyle(fontSize: 11, color: isDark ? Colors.teal.shade300 : Colors.teal.shade800),
                                       ),
                                     ],

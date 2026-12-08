@@ -396,6 +396,7 @@ class LocalServerService extends ChangeNotifier {
       final printToKit = prod != null ? ((prod['print_to_kitchen'] as int? ?? 1) == 1) : true;
       final kitPrinter = prod != null ? prod['kitchen_printer'] as String? : null;
 
+      final now = DateTime.now();
       return OrderItemModel(
         productId: pId,
         productName: pName,
@@ -404,6 +405,7 @@ class LocalServerService extends ChangeNotifier {
         notes: item['notes'] as String?,
         printToKitchen: printToKit,
         kitchenPrinter: kitPrinter,
+        createdAt: now,
       );
     }).whereType<OrderItemModel>().toList();
 
@@ -415,21 +417,7 @@ class LocalServerService extends ChangeNotifier {
 
     if (existingOrder != null) {
       final existingItems = await repo.getOrderItems(existingOrder.id!);
-      final List<OrderItemModel> merged = List.from(existingItems);
-
-      for (final newItem in items) {
-        final idx = merged.indexWhere((e) =>
-          e.productId == newItem.productId && (e.notes ?? '').trim() == (newItem.notes ?? '').trim()
-        );
-        if (idx >= 0) {
-          final oldItem = merged[idx];
-          merged[idx] = oldItem.copyWith(quantity: oldItem.quantity + newItem.quantity);
-        } else {
-          merged.add(newItem);
-        }
-      }
-
-      combinedItems = merged;
+      combinedItems = [...existingItems, ...items];
       combinedTotal = combinedItems.fold(0.0, (sum, i) => sum + (i.price * i.quantity));
     }
 
