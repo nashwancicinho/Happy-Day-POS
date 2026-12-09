@@ -2,6 +2,7 @@ class PurchaseItemModel {
   final int? id;
   final int? purchaseId;
   final int? productId;
+  final int? rawMaterialId;
   final String itemName;
   final double unitPrice;
   final double quantity;
@@ -11,17 +12,41 @@ class PurchaseItemModel {
     this.id,
     this.purchaseId,
     this.productId,
+    this.rawMaterialId,
     required this.itemName,
     required this.unitPrice,
     required this.quantity,
     required this.subtotal,
   });
 
+  PurchaseItemModel copyWith({
+    int? id,
+    int? purchaseId,
+    int? productId,
+    int? rawMaterialId,
+    String? itemName,
+    double? unitPrice,
+    double? quantity,
+    double? subtotal,
+  }) {
+    return PurchaseItemModel(
+      id: id ?? this.id,
+      purchaseId: purchaseId ?? this.purchaseId,
+      productId: productId ?? this.productId,
+      rawMaterialId: rawMaterialId ?? this.rawMaterialId,
+      itemName: itemName ?? this.itemName,
+      unitPrice: unitPrice ?? this.unitPrice,
+      quantity: quantity ?? this.quantity,
+      subtotal: subtotal ?? this.subtotal,
+    );
+  }
+
   Map<String, dynamic> toMap([int? pId]) {
     return {
       'id': id,
       'purchase_id': purchaseId ?? pId,
       'product_id': productId,
+      'raw_material_id': rawMaterialId,
       'item_name': itemName,
       'unit_price': unitPrice,
       'quantity': quantity,
@@ -34,6 +59,7 @@ class PurchaseItemModel {
       id: map['id'] as int?,
       purchaseId: map['purchase_id'] as int?,
       productId: map['product_id'] as int?,
+      rawMaterialId: map['raw_material_id'] as int?,
       itemName: map['item_name'] as String? ?? 'مادة',
       unitPrice: (map['unit_price'] as num?)?.toDouble() ?? 0.0,
       quantity: (map['quantity'] as num?)?.toDouble() ?? 1.0,

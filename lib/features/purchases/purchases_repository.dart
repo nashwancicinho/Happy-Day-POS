@@ -46,8 +46,84 @@ class PurchasesRepository {
 
   // --- PURCHASES METHODS ---
 
+  Future<void> _ensurePurchaseColumns(Database db) async {
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(purchase_items)');
+      final colNames = cols.map((c) => c['name'] as String).toSet();
+      if (!colNames.contains('raw_material_id')) {
+        await db.execute('ALTER TABLE purchase_items ADD COLUMN raw_material_id INTEGER;');
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _updateProductStock(
+    Transaction txn, {
+    required int productId,
+    required double addedQty,
+    required double unitPrice,
+  }) async {
+    final prodRes = await txn.query(
+      'products',
+      columns: ['id', 'stock_quantity'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (prodRes.isEmpty) return false;
+
+    final currentStock = (prodRes.first['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+    final updateData = <String, dynamic>{
+      'stock_quantity': currentStock + addedQty,
+      'track_stock': 1,
+    };
+    if (unitPrice > 0) {
+      updateData['buy_price'] = unitPrice;
+    }
+
+    await txn.update(
+      'products',
+      updateData,
+      where: 'id = ?',
+      whereArgs: [productId],
+    );
+    return true;
+  }
+
+  Future<bool> _updateRawMaterialStock(
+    Transaction txn, {
+    required int rawMaterialId,
+    required double addedQty,
+    required double unitPrice,
+  }) async {
+    final rmRes = await txn.query(
+      'raw_materials',
+      columns: ['id', 'stock_quantity'],
+      where: 'id = ?',
+      whereArgs: [rawMaterialId],
+      limit: 1,
+    );
+    if (rmRes.isEmpty) return false;
+
+    final currentStock = (rmRes.first['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+    final updateData = <String, dynamic>{
+      'stock_quantity': currentStock + addedQty,
+    };
+    if (unitPrice > 0) {
+      updateData['cost_per_unit'] = unitPrice;
+    }
+
+    await txn.update(
+      'raw_materials',
+      updateData,
+      where: 'id = ?',
+      whereArgs: [rawMaterialId],
+    );
+    return true;
+  }
+
   Future<List<PurchaseInvoiceModel>> getAllPurchases() async {
     final db = await _dbHelper.database;
+    await _ensurePurchaseColumns(db);
     final purchaseMaps = await db.query('purchases', orderBy: 'id DESC');
 
     List<PurchaseInvoiceModel> list = [];
@@ -69,38 +145,79 @@ class PurchasesRepository {
     required bool updateInventory,
   }) async {
     final db = await _dbHelper.database;
+    await _ensurePurchaseColumns(db);
 
     try {
       await db.transaction((txn) async {
         // 1. Insert Purchase Invoice Header
         final purchaseId = await txn.insert('purchases', invoice.toMap());
 
-        // 2. Insert Purchase Line Items & optionally update stock
+        // 2. Insert Purchase Line Items & optionally update stock (products or raw_materials)
         for (var item in invoice.items) {
-          await txn.insert('purchase_items', item.toMap(purchaseId));
+          int? resolvedProductId = item.productId;
+          int? resolvedRawMaterialId = item.rawMaterialId;
 
-          if (updateInventory && item.productId != null) {
-            // Update stock quantity and buy price in products table
-            final prodRes = await txn.query(
-              'products',
-              columns: ['stock_quantity'],
-              where: 'id = ?',
-              whereArgs: [item.productId],
-            );
-            if (prodRes.isNotEmpty) {
-              final currentStock = (prodRes.first['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-              final newStock = currentStock + item.quantity;
-              await txn.update(
-                'products',
-                {
-                  'stock_quantity': newStock,
-                  'buy_price': item.unitPrice,
-                },
-                where: 'id = ?',
-                whereArgs: [item.productId],
+          if (updateInventory) {
+            if (resolvedProductId != null) {
+              await _updateProductStock(
+                txn,
+                productId: resolvedProductId,
+                addedQty: item.quantity,
+                unitPrice: item.unitPrice,
               );
+            } else if (resolvedRawMaterialId != null) {
+              await _updateRawMaterialStock(
+                txn,
+                rawMaterialId: resolvedRawMaterialId,
+                addedQty: item.quantity,
+                unitPrice: item.unitPrice,
+              );
+            } else {
+              // Fallback: match manually-typed item names against products or raw_materials
+              final normalizedName = item.itemName.trim().toLowerCase();
+              if (normalizedName.isNotEmpty) {
+                final matchedProd = await txn.query(
+                  'products',
+                  columns: ['id'],
+                  where: 'LOWER(TRIM(name)) = ?',
+                  whereArgs: [normalizedName],
+                  limit: 1,
+                );
+                if (matchedProd.isNotEmpty) {
+                  resolvedProductId = matchedProd.first['id'] as int;
+                  await _updateProductStock(
+                    txn,
+                    productId: resolvedProductId,
+                    addedQty: item.quantity,
+                    unitPrice: item.unitPrice,
+                  );
+                } else {
+                  final matchedRm = await txn.query(
+                    'raw_materials',
+                    columns: ['id'],
+                    where: 'LOWER(TRIM(name)) = ?',
+                    whereArgs: [normalizedName],
+                    limit: 1,
+                  );
+                  if (matchedRm.isNotEmpty) {
+                    resolvedRawMaterialId = matchedRm.first['id'] as int;
+                    await _updateRawMaterialStock(
+                      txn,
+                      rawMaterialId: resolvedRawMaterialId,
+                      addedQty: item.quantity,
+                      unitPrice: item.unitPrice,
+                    );
+                  }
+                }
+              }
             }
           }
+
+          final itemToSave = item.copyWith(
+            productId: resolvedProductId,
+            rawMaterialId: resolvedRawMaterialId,
+          );
+          await txn.insert('purchase_items', itemToSave.toMap(purchaseId));
         }
 
         // 3. Update Supplier Balance if there is a remaining debt

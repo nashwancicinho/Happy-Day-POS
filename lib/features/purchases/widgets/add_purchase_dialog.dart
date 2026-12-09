@@ -5,9 +5,12 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/top_notification.dart';
 import '../../../models/product.dart';
 import '../../../models/purchase.dart';
+import '../../../models/raw_material.dart';
 import '../../../models/supplier.dart';
 import '../../products/products_provider.dart';
+import '../../raw_materials/raw_materials_provider.dart';
 import '../../settings/settings_provider.dart';
+import '../../shifts/shifts_provider.dart';
 import '../purchases_provider.dart';
 import 'add_supplier_dialog.dart';
 
@@ -48,85 +51,130 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
     _notesController.dispose();
     _quickSearchController.dispose();
     _quickSearchFocusNode.dispose();
+    for (final item in _items) {
+      item.dispose();
+    }
     super.dispose();
+  }
+
+  String _formatNumber(double value) {
+    if (value == value.roundToDouble()) {
+      return value.toStringAsFixed(0);
+    }
+    return value.toStringAsFixed(3).replaceAll(RegExp(r'\.?0+$'), '');
   }
 
   void _addProductToInvoice(ProductModel prod) {
     setState(() {
-      // Check if product already exists in items
       final existingIndex = _items.indexWhere((it) => it.selectedProduct?.id == prod.id && prod.id != null);
       if (existingIndex >= 0) {
-        // Increment quantity
         final currentQty = double.tryParse(_items[existingIndex].qtyController.text.trim()) ?? 1.0;
-        final nextQty = currentQty + 1;
-        _items[existingIndex].qtyController.text = nextQty == nextQty.roundToDouble()
-            ? nextQty.toStringAsFixed(0)
-            : nextQty.toStringAsFixed(2);
+        _items[existingIndex].qtyController.text = _formatNumber(currentQty + 1);
+      } else if (_items.length == 1 && _items[0].isBlankUnused) {
+        _items[0].applyProduct(prod, prod.buyPrice > 0 ? _formatNumber(prod.buyPrice) : '0');
       } else {
-        // Check if the only existing item row is empty and unused
-        if (_items.length == 1 && _items[0].selectedProduct == null && _items[0].nameController.text.isEmpty) {
-          _items[0].selectedProduct = prod;
-          _items[0].nameController.text = prod.name;
-          if (prod.buyPrice > 0) {
-            _items[0].priceController.text = prod.buyPrice.toStringAsFixed(0);
-          }
-          _items[0].qtyController.text = '1';
-        } else {
-          // Add new item
-          final newItem = _TempPurchaseItem();
-          newItem.selectedProduct = prod;
-          newItem.nameController.text = prod.name;
-          if (prod.buyPrice > 0) {
-            newItem.priceController.text = prod.buyPrice.toStringAsFixed(0);
-          }
-          newItem.qtyController.text = '1';
-          _items.add(newItem);
-        }
+        final newItem = _TempPurchaseItem();
+        newItem.applyProduct(prod, prod.buyPrice > 0 ? _formatNumber(prod.buyPrice) : '0');
+        _items.add(newItem);
       }
     });
   }
 
-  void _handleQuickAdd(String query, List<ProductModel> products, bool isEng) {
+  void _addRawMaterialToInvoice(RawMaterialModel rm) {
+    setState(() {
+      final existingIndex = _items.indexWhere((it) => it.selectedRawMaterial?.id == rm.id && rm.id != null);
+      if (existingIndex >= 0) {
+        final currentQty = double.tryParse(_items[existingIndex].qtyController.text.trim()) ?? 1.0;
+        _items[existingIndex].qtyController.text = _formatNumber(currentQty + 1);
+      } else if (_items.length == 1 && _items[0].isBlankUnused) {
+        _items[0].applyRawMaterial(rm, rm.costPerUnit > 0 ? _formatNumber(rm.costPerUnit) : '0');
+      } else {
+        final newItem = _TempPurchaseItem();
+        newItem.applyRawMaterial(rm, rm.costPerUnit > 0 ? _formatNumber(rm.costPerUnit) : '0');
+        _items.add(newItem);
+      }
+    });
+  }
+
+  void _handleQuickAdd(
+    String query,
+    List<ProductModel> products,
+    List<RawMaterialModel> rawMaterials,
+    bool isEng,
+  ) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return;
 
-    // 1. Try exact barcode match
-    ProductModel? match = products.where((p) => p.barcode != null && p.barcode!.trim().toLowerCase() == q).firstOrNull;
+    // 1. Exact barcode match in products
+    ProductModel? prodMatch = products.where((p) => p.barcode != null && p.barcode!.trim().toLowerCase() == q).firstOrNull;
 
-    // 2. Try exact name match
-    match ??= products.where((p) => p.name.trim().toLowerCase() == q).firstOrNull;
-
-    // 3. Try partial name or barcode match
-    if (match == null) {
-      final matches = products.where((p) {
-        final name = p.name.toLowerCase();
-        final barcode = (p.barcode ?? '').toLowerCase();
-        return name.contains(q) || barcode.contains(q);
-      }).toList();
-
-      if (matches.length == 1) {
-        match = matches.first;
-      } else if (matches.length > 1) {
-        _showProductSearchDialog(context, matches, Theme.of(context).brightness == Brightness.dark, isEng).then((res) {
-          if (res is ProductModel) {
-            _addProductToInvoice(res);
-            _quickSearchController.clear();
-            _quickSearchFocusNode.requestFocus();
-          }
-        });
-        return;
-      }
-    }
-
-    if (match != null) {
-      _addProductToInvoice(match);
+    // 2. Exact name match in products or raw materials
+    prodMatch ??= products.where((p) => p.name.trim().toLowerCase() == q).firstOrNull;
+    if (prodMatch != null) {
+      _addProductToInvoice(prodMatch);
       _quickSearchController.clear();
       _quickSearchFocusNode.requestFocus();
-      TopNotification.showSuccess(context, isEng ? 'Added [${match.name}]' : 'تمت إضافة [${match.name}]');
+      TopNotification.showSuccess(context, isEng ? 'Added [${prodMatch.name}]' : 'تمت إضافة [${prodMatch.name}]');
+      return;
+    }
+
+    final rmExactMatch = rawMaterials.where((r) => r.name.trim().toLowerCase() == q).firstOrNull;
+    if (rmExactMatch != null) {
+      _addRawMaterialToInvoice(rmExactMatch);
+      _quickSearchController.clear();
+      _quickSearchFocusNode.requestFocus();
+      TopNotification.showSuccess(context, isEng ? 'Added [${rmExactMatch.name}]' : 'تمت إضافة [${rmExactMatch.name}]');
+      return;
+    }
+
+    // 3. Partial match across products and raw materials
+    final matchedProducts = products.where((p) {
+      final name = p.name.toLowerCase();
+      final barcode = (p.barcode ?? '').toLowerCase();
+      return name.contains(q) || barcode.contains(q);
+    }).toList();
+
+    final matchedRawMaterials = rawMaterials.where((r) {
+      return r.name.toLowerCase().contains(q);
+    }).toList();
+
+    final totalMatches = matchedProducts.length + matchedRawMaterials.length;
+    if (totalMatches == 1) {
+      if (matchedProducts.isNotEmpty) {
+        final match = matchedProducts.first;
+        _addProductToInvoice(match);
+        TopNotification.showSuccess(context, isEng ? 'Added [${match.name}]' : 'تمت إضافة [${match.name}]');
+      } else {
+        final match = matchedRawMaterials.first;
+        _addRawMaterialToInvoice(match);
+        TopNotification.showSuccess(context, isEng ? 'Added [${match.name}]' : 'تمت إضافة [${match.name}]');
+      }
+      _quickSearchController.clear();
+      _quickSearchFocusNode.requestFocus();
+    } else if (totalMatches > 1) {
+      _showProductSearchDialog(
+        context,
+        products,
+        rawMaterials,
+        Theme.of(context).brightness == Brightness.dark,
+        isEng,
+        initialQuery: query.trim(),
+      ).then((res) {
+        if (!mounted) return;
+        if (res is ProductModel) {
+          _addProductToInvoice(res);
+          _quickSearchController.clear();
+          _quickSearchFocusNode.requestFocus();
+        } else if (res is RawMaterialModel) {
+          _addRawMaterialToInvoice(res);
+          _quickSearchController.clear();
+          _quickSearchFocusNode.requestFocus();
+        }
+      });
     } else {
       TopNotification.showWarning(
         context,
-        isEng ? 'No product found with barcode/name "$query"' : 'لم يتم العثور على مادة بالباركود أو الاسم "$query"',
+        isEng ? 'No product or material found with barcode/name "$query"' : 'لم يتم العثور على مادة بالباركود أو الاسم "$query"',
       );
     }
   }
@@ -134,24 +182,38 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
   Future<dynamic> _showProductSearchDialog(
     BuildContext context,
     List<ProductModel> products,
+    List<RawMaterialModel> rawMaterials,
     bool isDark,
-    bool isEng,
-  ) async {
+    bool isEng, {
+    String initialQuery = '',
+  }) async {
     return await showDialog<dynamic>(
       context: context,
       builder: (ctx) {
-        String searchQuery = '';
-        final searchCtrl = TextEditingController();
+        String searchQuery = initialQuery;
+        String typeFilter = 'ALL'; // 'ALL', 'PRODUCTS', 'RAW'
+        final searchCtrl = TextEditingController(text: initialQuery);
 
         return StatefulBuilder(
           builder: (context, setModalState) {
             final query = searchQuery.trim().toLowerCase();
-            final filtered = products.where((p) {
-              if (query.isEmpty) return true;
-              final name = p.name.toLowerCase();
-              final barcode = (p.barcode ?? '').toLowerCase();
-              return name.contains(query) || barcode.contains(query);
-            }).toList();
+            final filteredProducts = (typeFilter == 'RAW')
+                ? const <ProductModel>[]
+                : products.where((p) {
+                    if (query.isEmpty) return true;
+                    final name = p.name.toLowerCase();
+                    final barcode = (p.barcode ?? '').toLowerCase();
+                    return name.contains(query) || barcode.contains(query);
+                  }).toList();
+
+            final filteredRaw = (typeFilter == 'PRODUCTS')
+                ? const <RawMaterialModel>[]
+                : rawMaterials.where((r) {
+                    if (query.isEmpty) return true;
+                    return r.name.toLowerCase().contains(query);
+                  }).toList();
+
+            final entries = <dynamic>[...filteredProducts, ...filteredRaw];
 
             return AlertDialog(
               backgroundColor: isDark ? const Color(0xFF1F2937) : Colors.white,
@@ -160,19 +222,21 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                 children: [
                   const Icon(Icons.qr_code_scanner, color: Colors.teal, size: 24),
                   const SizedBox(width: 8),
-                  Text(
-                    isEng ? 'Search Product (Name / Barcode)' : 'البحث عن مادة (بالاسم أو الباركود)',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : Colors.black87,
+                  Expanded(
+                    child: Text(
+                      isEng ? 'Search Inventory / Raw Materials' : 'البحث عن مادة أو خامة (بالاسم أو الباركود)',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? Colors.white : Colors.black87,
+                      ),
                     ),
                   ),
                 ],
               ),
               content: SizedBox(
-                width: 520,
-                height: 500,
+                width: 540,
+                height: 520,
                 child: Column(
                   children: [
                     TextField(
@@ -201,13 +265,35 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                       onChanged: (val) {
                         setModalState(() => searchQuery = val);
                       },
-                      onSubmitted: (val) {
-                        if (filtered.isNotEmpty) {
-                          Navigator.pop(ctx, filtered.first);
+                      onSubmitted: (_) {
+                        if (entries.isNotEmpty) {
+                          Navigator.pop(ctx, entries.first);
                         }
                       },
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: Text(isEng ? 'All (${products.length + rawMaterials.length})' : 'الكل (${products.length + rawMaterials.length})'),
+                          selected: typeFilter == 'ALL',
+                          onSelected: (_) => setModalState(() => typeFilter = 'ALL'),
+                        ),
+                        ChoiceChip(
+                          label: Text(isEng ? 'Products (${products.length})' : 'منتجات المخزن (${products.length})'),
+                          selected: typeFilter == 'PRODUCTS',
+                          onSelected: (_) => setModalState(() => typeFilter = 'PRODUCTS'),
+                        ),
+                        ChoiceChip(
+                          label: Text(isEng ? 'Raw Materials (${rawMaterials.length})' : 'المواد الأولية (${rawMaterials.length})'),
+                          selected: typeFilter == 'RAW',
+                          onSelected: (_) => setModalState(() => typeFilter = 'RAW'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     // Option: New Custom Item
                     InkWell(
                       borderRadius: BorderRadius.circular(10),
@@ -240,13 +326,13 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                       alignment: Alignment.centerRight,
                       child: Text(
-                        '${isEng ? "Results:" : "عدد المواد المطابقة:"} ${filtered.length}',
+                        '${isEng ? "Results:" : "عدد المواد المطابقة:"} ${entries.length}',
                         style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
                       ),
                     ),
                     const SizedBox(height: 4),
                     Expanded(
-                      child: filtered.isEmpty
+                      child: entries.isEmpty
                           ? Center(
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -254,71 +340,144 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                   Icon(Icons.search_off, size: 45, color: Colors.grey.shade400),
                                   const SizedBox(height: 8),
                                   Text(
-                                    isEng ? 'No matching products found.' : 'لا توجد مواد مطابقة للبحث.',
+                                    isEng ? 'No matching items found.' : 'لا توجد مواد مطابقة للبحث.',
                                     style: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
                                   ),
                                 ],
                               ),
                             )
                           : ListView.separated(
-                              itemCount: filtered.length,
+                              itemCount: entries.length,
                               separatorBuilder: (_, _) => Divider(height: 1, color: isDark ? Colors.grey.shade800 : Colors.grey.shade200),
                               itemBuilder: (context, idx) {
-                                final p = filtered[idx];
-                                return ListTile(
-                                  dense: true,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  leading: CircleAvatar(
-                                    radius: 18,
-                                    backgroundColor: Colors.teal.withValues(alpha: 0.15),
-                                    child: const Icon(Icons.inventory_2, size: 18, color: Colors.teal),
-                                  ),
-                                  title: Text(
-                                    p.name,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                      color: isDark ? Colors.white : Colors.black87,
+                                final entry = entries[idx];
+                                if (entry is ProductModel) {
+                                  final p = entry;
+                                  return ListTile(
+                                    dense: true,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    leading: CircleAvatar(
+                                      radius: 18,
+                                      backgroundColor: Colors.teal.withValues(alpha: 0.15),
+                                      child: const Icon(Icons.inventory_2, size: 18, color: Colors.teal),
                                     ),
-                                  ),
-                                  subtitle: Wrap(
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    spacing: 8,
-                                    children: [
-                                      if (p.barcode != null && p.barcode!.isNotEmpty)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                          decoration: BoxDecoration(
-                                            color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.qr_code, size: 11, color: isDark ? Colors.grey.shade300 : Colors.grey.shade700),
-                                              const SizedBox(width: 3),
-                                              Text(
-                                                p.barcode!,
-                                                style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade300 : Colors.grey.shade700),
-                                              ),
-                                            ],
+                                    title: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            p.name,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14,
+                                              color: isDark ? Colors.white : Colors.black87,
+                                            ),
                                           ),
                                         ),
-                                      Text(
-                                        'سعر الشراء: ${p.buyPrice.toStringAsFixed(0)}',
-                                        style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
-                                      ),
-                                      Text(
-                                        'المخزون الحالي: ${p.formattedStockQuantity} ${p.unit}',
-                                        style: TextStyle(fontSize: 11, color: isDark ? Colors.teal.shade300 : Colors.teal.shade800),
-                                      ),
-                                    ],
-                                  ),
-                                  trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
-                                  onTap: () {
-                                    Navigator.pop(ctx, p);
-                                  },
-                                );
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.teal.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            isEng ? 'Product' : 'منتج',
+                                            style: const TextStyle(fontSize: 10, color: Colors.teal, fontWeight: FontWeight.bold),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    subtitle: Wrap(
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      spacing: 8,
+                                      children: [
+                                        if (p.barcode != null && p.barcode!.isNotEmpty)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(Icons.qr_code, size: 11, color: isDark ? Colors.grey.shade300 : Colors.grey.shade700),
+                                                const SizedBox(width: 3),
+                                                Text(
+                                                  p.barcode!,
+                                                  style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade300 : Colors.grey.shade700),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        Text(
+                                          '${isEng ? "Buy Price" : "سعر الشراء"}: ${_formatNumber(p.buyPrice)}',
+                                          style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                        ),
+                                        Text(
+                                          '${isEng ? "Stock" : "المخزون الحالي"}: ${p.formattedStockQuantity} ${p.unit}',
+                                          style: TextStyle(fontSize: 11, color: isDark ? Colors.teal.shade300 : Colors.teal.shade800),
+                                        ),
+                                      ],
+                                    ),
+                                    trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
+                                    onTap: () => Navigator.pop(ctx, p),
+                                  );
+                                } else {
+                                  final rm = entry as RawMaterialModel;
+                                  return ListTile(
+                                    dense: true,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    leading: CircleAvatar(
+                                      radius: 18,
+                                      backgroundColor: Colors.orange.withValues(alpha: 0.15),
+                                      child: const Icon(Icons.scale_rounded, size: 18, color: Colors.orange),
+                                    ),
+                                    title: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            rm.name,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14,
+                                              color: isDark ? Colors.white : Colors.black87,
+                                            ),
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.orange.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            isEng ? 'Raw Material' : 'مادة أولية',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: isDark ? Colors.orange.shade300 : Colors.orange.shade800,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    subtitle: Wrap(
+                                      spacing: 8,
+                                      children: [
+                                        Text(
+                                          '${isEng ? "Cost" : "الكلفة"}: ${_formatNumber(rm.costPerUnit)}',
+                                          style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                        ),
+                                        Text(
+                                          '${isEng ? "Stock" : "الرصيد الحالي"}: ${_formatNumber(rm.stockQuantity)} ${rm.unit}',
+                                          style: TextStyle(fontSize: 11, color: isDark ? Colors.orange.shade300 : Colors.orange.shade800),
+                                        ),
+                                      ],
+                                    ),
+                                    trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
+                                    onTap: () => Navigator.pop(ctx, rm),
+                                  );
+                                }
                               },
                             ),
                     ),
@@ -360,9 +519,14 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
     final isDark = settings.isDarkMode;
     final purchasesProvider = context.watch<PurchasesProvider>();
     final productsProvider = context.watch<ProductsProvider>();
+    RawMaterialsProvider? rawMaterialsProvider;
+    try {
+      rawMaterialsProvider = context.watch<RawMaterialsProvider>();
+    } catch (_) {}
     final currencySymbol = settings.currencySymbol;
     final suppliers = purchasesProvider.suppliers;
-    final products = productsProvider.products;
+    final products = productsProvider.allProducts;
+    final rawMaterials = rawMaterialsProvider?.rawMaterials ?? const <RawMaterialModel>[];
 
     final totalAmount = _calculatedTotalAmount;
     final paidAmount = _calculatedPaidAmount;
@@ -371,15 +535,12 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
     return Dialog(
       backgroundColor: isDark ? const Color(0xFF1F2937) : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Container(
+      child: SizedBox(
         width: 850,
         height: 720,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1F2937) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Form(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Form(
           key: _formKey,
           child: Column(
             children: [
@@ -421,6 +582,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                               children: [
                                 Expanded(
                                   child: DropdownButtonFormField<SupplierModel>(
+                                    isExpanded: true,
                                     initialValue: suppliers.where((s) => s.id == _selectedSupplier?.id).firstOrNull,
                                     dropdownColor: isDark ? const Color(0xFF1F2937) : Colors.white,
                                     style: TextStyle(color: isDark ? Colors.white : Colors.black87),
@@ -436,6 +598,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                         value: s,
                                         child: Text(
                                           '${s.name} ${s.phone != null && s.phone!.isNotEmpty ? "(${s.phone})" : ""}',
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                                         ),
                                       );
@@ -549,7 +712,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                                   ),
-                                  onSubmitted: (val) => _handleQuickAdd(val, products, isEng),
+                                  onSubmitted: (val) => _handleQuickAdd(val, products, rawMaterials, isEng),
                                   onChanged: (_) => setState(() {}),
                                 ),
                               ),
@@ -564,7 +727,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                               ),
                               icon: const Icon(Icons.add_shopping_cart, size: 18),
                               label: Text(isEng ? 'Add' : 'إضافة', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              onPressed: () => _handleQuickAdd(_quickSearchController.text, products, isEng),
+                              onPressed: () => _handleQuickAdd(_quickSearchController.text, products, rawMaterials, isEng),
                             ),
                             const SizedBox(width: 8),
                             OutlinedButton.icon(
@@ -577,9 +740,11 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                               icon: const Icon(Icons.search, size: 18),
                               label: Text(isEng ? 'Search List 🔍' : 'قائمة المواد 🔍', style: const TextStyle(fontWeight: FontWeight.bold)),
                               onPressed: () async {
-                                final res = await _showProductSearchDialog(context, products, isDark, isEng);
+                                final res = await _showProductSearchDialog(context, products, rawMaterials, isDark, isEng);
                                 if (res is ProductModel) {
                                   _addProductToInvoice(res);
+                                } else if (res is RawMaterialModel) {
+                                  _addRawMaterialToInvoice(res);
                                 }
                               },
                             ),
@@ -658,181 +823,229 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
 
                             // Rows list
                             for (int i = 0; i < _items.length; i++)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    // Product selection or Custom name
-                                    Expanded(
-                                      flex: 4,
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          InkWell(
-                                            borderRadius: BorderRadius.circular(8),
-                                            onTap: () async {
-                                              final res = await _showProductSearchDialog(context, products, isDark, isEng);
-                                              if (res is ProductModel) {
-                                                setState(() {
-                                                  _items[i].selectedProduct = res;
-                                                  _items[i].nameController.text = res.name;
-                                                  if (res.buyPrice > 0) {
-                                                    _items[i].priceController.text = res.buyPrice.toStringAsFixed(0);
-                                                  }
-                                                });
-                                              } else if (res == 'CUSTOM') {
-                                                setState(() {
-                                                  _items[i].selectedProduct = null;
-                                                  _items[i].nameController.clear();
-                                                });
-                                              }
-                                            },
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                              decoration: BoxDecoration(
+                              Builder(
+                                builder: (context) {
+                                  final item = _items[i];
+                                  final typedName = item.nameController.text.trim().toLowerCase();
+                                  final matchedProdByName = (!item.isLinked && typedName.isNotEmpty)
+                                      ? products.where((p) => p.name.trim().toLowerCase() == typedName).firstOrNull
+                                      : null;
+                                  final matchedRmByName = (!item.isLinked && matchedProdByName == null && typedName.isNotEmpty)
+                                      ? rawMaterials.where((r) => r.name.trim().toLowerCase() == typedName).firstOrNull
+                                      : null;
+
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 4),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        // Product / RawMaterial selection or Custom name
+                                        Expanded(
+                                          flex: 4,
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              InkWell(
                                                 borderRadius: BorderRadius.circular(8),
-                                                border: Border.all(color: isDark ? const Color(0xFF4B5563) : Colors.grey.shade400),
-                                                color: isDark ? const Color(0xFF1F2937) : Colors.white,
-                                              ),
-                                              child: Row(
-                                                children: [
-                                                  Icon(
-                                                    _items[i].selectedProduct != null ? Icons.inventory_2_outlined : Icons.edit_note,
-                                                    size: 18,
-                                                    color: Colors.teal,
+                                                onTap: () async {
+                                                  final res = await _showProductSearchDialog(context, products, rawMaterials, isDark, isEng);
+                                                  if (!mounted) return;
+                                                  if (res is ProductModel) {
+                                                    setState(() {
+                                                      item.applyProduct(res, res.buyPrice > 0 ? _formatNumber(res.buyPrice) : item.priceController.text);
+                                                    });
+                                                  } else if (res is RawMaterialModel) {
+                                                    setState(() {
+                                                      item.applyRawMaterial(res, res.costPerUnit > 0 ? _formatNumber(res.costPerUnit) : item.priceController.text);
+                                                    });
+                                                  } else if (res == 'CUSTOM') {
+                                                    setState(() {
+                                                      item.clearSelection();
+                                                    });
+                                                  }
+                                                },
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                                  decoration: BoxDecoration(
+                                                    borderRadius: BorderRadius.circular(8),
+                                                    border: Border.all(
+                                                      color: item.selectedRawMaterial != null
+                                                          ? Colors.orange.shade400
+                                                          : (isDark ? const Color(0xFF4B5563) : Colors.grey.shade400),
+                                                    ),
+                                                    color: isDark ? const Color(0xFF1F2937) : Colors.white,
                                                   ),
-                                                  const SizedBox(width: 8),
-                                                  Expanded(
-                                                    child: Text(
-                                                      _items[i].selectedProduct != null
-                                                          ? '${_items[i].selectedProduct!.name}${_items[i].selectedProduct!.barcode != null && _items[i].selectedProduct!.barcode!.isNotEmpty ? " [${_items[i].selectedProduct!.barcode}]" : ""}'
-                                                          : (_items[i].nameController.text.isNotEmpty
-                                                              ? _items[i].nameController.text
-                                                              : (isEng ? '🔍 Click to search by name/barcode...' : '🔍 اضغط للبحث بالاسم أو الباركود...')),
-                                                      style: TextStyle(
-                                                        fontSize: 13,
-                                                        fontWeight: _items[i].selectedProduct != null || _items[i].nameController.text.isNotEmpty
-                                                            ? FontWeight.bold
-                                                            : FontWeight.normal,
-                                                        color: _items[i].selectedProduct != null || _items[i].nameController.text.isNotEmpty
-                                                            ? (isDark ? Colors.white : Colors.black87)
-                                                            : (isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(
+                                                        item.selectedProduct != null
+                                                            ? Icons.inventory_2_outlined
+                                                            : item.selectedRawMaterial != null
+                                                                ? Icons.scale_rounded
+                                                                : Icons.edit_note,
+                                                        size: 18,
+                                                        color: item.selectedRawMaterial != null ? Colors.orange : Colors.teal,
                                                       ),
-                                                      overflow: TextOverflow.ellipsis,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.teal.withValues(alpha: 0.15),
-                                                      borderRadius: BorderRadius.circular(6),
-                                                    ),
-                                                    child: Row(
-                                                      mainAxisSize: MainAxisSize.min,
-                                                      children: [
-                                                        const Icon(Icons.search, size: 13, color: Colors.teal),
-                                                        const SizedBox(width: 2),
-                                                        Text(
-                                                          isEng ? 'Search' : 'بحث',
-                                                          style: const TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold),
+                                                      const SizedBox(width: 8),
+                                                      Expanded(
+                                                        child: Text(
+                                                          item.selectedProduct != null
+                                                              ? '${item.selectedProduct!.name}${item.selectedProduct!.barcode != null && item.selectedProduct!.barcode!.isNotEmpty ? " [${item.selectedProduct!.barcode}]" : ""}'
+                                                              : item.selectedRawMaterial != null
+                                                                  ? '${item.selectedRawMaterial!.name} (${isEng ? "Raw Material" : "مادة أولية"})'
+                                                                  : (item.nameController.text.isNotEmpty
+                                                                      ? item.nameController.text
+                                                                      : (isEng ? '🔍 Click to search by name/barcode...' : '🔍 اضغط للبحث بالاسم أو الباركود...')),
+                                                          style: TextStyle(
+                                                            fontSize: 13,
+                                                            fontWeight: item.isLinked || item.nameController.text.isNotEmpty
+                                                                ? FontWeight.bold
+                                                                : FontWeight.normal,
+                                                            color: item.isLinked || item.nameController.text.isNotEmpty
+                                                                ? (isDark ? Colors.white : Colors.black87)
+                                                                : (isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                                          ),
+                                                          overflow: TextOverflow.ellipsis,
                                                         ),
-                                                      ],
-                                                    ),
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                        decoration: BoxDecoration(
+                                                          color: Colors.teal.withValues(alpha: 0.15),
+                                                          borderRadius: BorderRadius.circular(6),
+                                                        ),
+                                                        child: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            const Icon(Icons.search, size: 13, color: Colors.teal),
+                                                            const SizedBox(width: 2),
+                                                            Text(
+                                                              isEng ? 'Search' : 'بحث',
+                                                              style: const TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ],
                                                   ),
+                                                ),
+                                              ),
+                                              if (!item.isLinked) ...[
+                                                const SizedBox(height: 6),
+                                                TextFormField(
+                                                  controller: item.nameController,
+                                                  style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                                                  decoration: InputDecoration(
+                                                    isDense: true,
+                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                                    hintText: isEng ? 'Type custom item name *' : 'اكتب اسم المادة هنا *',
+                                                    hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                                    prefixIcon: const Icon(Icons.edit_note, size: 18, color: Colors.teal),
+                                                  ),
+                                                  onChanged: (_) => setState(() {}),
+                                                ),
+                                                if (_updateInventory && typedName.isNotEmpty) ...[
+                                                  const SizedBox(height: 4),
+                                                  if (matchedProdByName != null)
+                                                    Text(
+                                                      isEng
+                                                          ? '✓ Matches inventory product "${matchedProdByName.name}" (will add stock)'
+                                                          : '✓ مطابقة لمنتج بالمخزن "${matchedProdByName.name}" (سيُضاف للمخزن)',
+                                                      style: TextStyle(fontSize: 11, color: isDark ? Colors.green.shade300 : Colors.green.shade700, fontWeight: FontWeight.w600),
+                                                    )
+                                                  else if (matchedRmByName != null)
+                                                    Text(
+                                                      isEng
+                                                          ? '✓ Matches raw material "${matchedRmByName.name}" (will add stock)'
+                                                          : '✓ مطابقة لمادة أولية "${matchedRmByName.name}" (سيُضاف للرصيد)',
+                                                      style: TextStyle(fontSize: 11, color: isDark ? Colors.orange.shade300 : Colors.orange.shade800, fontWeight: FontWeight.w600),
+                                                    )
+                                                  else
+                                                    Text(
+                                                      isEng
+                                                          ? 'Unregistered custom item (select from list to update stock)'
+                                                          : 'مادة غير مسجلة بالمخزن (اخترها من القائمة لإضافتها للمخزن)',
+                                                      style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                                    ),
                                                 ],
-                                              ),
-                                            ),
+                                              ],
+                                            ],
                                           ),
-                                          if (_items[i].selectedProduct == null) ...[
-                                            const SizedBox(height: 6),
-                                            TextFormField(
-                                              controller: _items[i].nameController,
-                                              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                                              decoration: InputDecoration(
-                                                isDense: true,
-                                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                                hintText: isEng ? 'Type custom item name *' : 'اكتب اسم المادة هنا *',
-                                                hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
-                                                prefixIcon: const Icon(Icons.edit_note, size: 18, color: Colors.teal),
-                                              ),
-                                              onChanged: (_) => setState(() {}),
+                                        ),
+                                        const SizedBox(width: 8),
+
+                                        // Unit Buy Price Field
+                                        Expanded(
+                                          flex: 2,
+                                          child: TextFormField(
+                                            controller: item.priceController,
+                                            keyboardType: TextInputType.number,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                              hintText: isEng ? 'Price' : 'السعر',
+                                              hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
                                             ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-
-                                    // Unit Buy Price Field
-                                    Expanded(
-                                      flex: 2,
-                                      child: TextFormField(
-                                        controller: _items[i].priceController,
-                                        keyboardType: TextInputType.number,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                                        decoration: InputDecoration(
-                                          isDense: true,
-                                          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                          hintText: isEng ? 'Price' : 'السعر',
-                                          hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                            onChanged: (_) => setState(() {}),
+                                          ),
                                         ),
-                                        onChanged: (_) => setState(() {}),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
+                                        const SizedBox(width: 8),
 
-                                    // Quantity Field
-                                    Expanded(
-                                      flex: 2,
-                                      child: TextFormField(
-                                        controller: _items[i].qtyController,
-                                        keyboardType: TextInputType.number,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                                        decoration: InputDecoration(
-                                          isDense: true,
-                                          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                          hintText: isEng ? 'Qty' : 'الكمية',
-                                          hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                        // Quantity Field
+                                        Expanded(
+                                          flex: 2,
+                                          child: TextFormField(
+                                            controller: item.qtyController,
+                                            keyboardType: TextInputType.number,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                              hintText: isEng ? 'Qty' : 'الكمية',
+                                              hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+                                            ),
+                                            onChanged: (_) => setState(() {}),
+                                          ),
                                         ),
-                                        onChanged: (_) => setState(() {}),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
+                                        const SizedBox(width: 8),
 
-                                    // Subtotal
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        '${_items[i].subtotal.toStringAsFixed(0)} $currencySymbol',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13,
-                                          color: isDark ? const Color(0xFF818CF8) : Colors.indigo,
+                                        // Subtotal
+                                        Expanded(
+                                          flex: 2,
+                                          child: Text(
+                                            '${item.subtotal.toStringAsFixed(0)} $currencySymbol',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                              color: isDark ? const Color(0xFF818CF8) : Colors.indigo,
+                                            ),
+                                            textAlign: TextAlign.center,
+                                          ),
                                         ),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
 
-                                    // Delete Row
-                                    IconButton(
-                                      icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 22),
-                                      onPressed: _items.length > 1
-                                          ? () {
-                                              setState(() {
-                                                _items.removeAt(i);
-                                              });
-                                            }
-                                          : null,
+                                        // Delete Row
+                                        IconButton(
+                                          icon: const Icon(Icons.remove_circle_outline, color: Colors.red, size: 22),
+                                          onPressed: _items.length > 1
+                                              ? () {
+                                                  setState(() {
+                                                    final removed = _items.removeAt(i);
+                                                    removed.dispose();
+                                                  });
+                                                }
+                                              : null,
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
+                                  );
+                                },
                               ),
                           ],
                         ),
@@ -872,7 +1085,10 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                         ),
                         child: Column(
                           children: [
-                            Row(
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 Text(
                                   isEng ? 'Invoice Payment Status:' : 'حالة دفع الفاتورة:',
@@ -882,7 +1098,6 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                     color: isDark ? Colors.white : Colors.black87,
                                   ),
                                 ),
-                                const SizedBox(width: 14),
                                 ChoiceChip(
                                   label: Text(
                                     isEng ? 'Fully Paid 🟢' : 'مدفوعة بالكامل 🟢',
@@ -898,7 +1113,6 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                     if (val) setState(() => _paymentStatus = 'PAID');
                                   },
                                 ),
-                                const SizedBox(width: 8),
                                 ChoiceChip(
                                   label: Text(
                                     isEng ? 'Partially Paid 🟡' : 'مدفوعة جزئياً 🟡',
@@ -914,7 +1128,6 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                     if (val) setState(() => _paymentStatus = 'PARTIAL');
                                   },
                                 ),
-                                const SizedBox(width: 8),
                                 ChoiceChip(
                                   label: Text(
                                     isEng ? 'Unpaid / Credit 🔴' : 'غير مدفوعة (آجل) 🔴',
@@ -1097,6 +1310,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                           purchaseItems.add(
                             PurchaseItemModel(
                               productId: itemRow.selectedProduct?.id,
+                              rawMaterialId: itemRow.selectedRawMaterial?.id,
                               itemName: name,
                               unitPrice: price,
                               quantity: qty,
@@ -1126,14 +1340,45 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                       );
 
                       final provider = context.read<PurchasesProvider>();
+                      final prodProvider = context.read<ProductsProvider>();
+                      RawMaterialsProvider? rmProvider;
+                      try {
+                        rmProvider = context.read<RawMaterialsProvider>();
+                      } catch (_) {}
+                      ShiftsProvider? shiftsProvider;
+                      try {
+                        shiftsProvider = context.read<ShiftsProvider>();
+                      } catch (_) {}
+
                       final success = await provider.addPurchaseInvoice(
                         invoice: invoice,
                         updateInventory: _updateInventory,
                       );
 
+                      if (success) {
+                        if (_updateInventory) {
+                          await prodProvider.loadProducts();
+                          if (rmProvider != null) {
+                            await rmProvider.loadRawMaterials();
+                          }
+                        }
+                        if (paidAmount > 0 && shiftsProvider != null) {
+                          await shiftsProvider.loadCurrentShift();
+                        }
+                      }
+
                       if (!context.mounted) return;
                       if (success) {
-                        TopNotification.showSuccess(context, isEng ? '🎉 Purchase invoice saved and accounts updated successfully!' : '🎉 تم حفظ فاتورة المشتريات وتحديث الحسابات بنجاح!');
+                        TopNotification.showSuccess(
+                          context,
+                          isEng
+                              ? (_updateInventory
+                                  ? '🎉 Purchase invoice saved & inventory updated successfully!'
+                                  : '🎉 Purchase invoice saved and accounts updated successfully!')
+                              : (_updateInventory
+                                  ? '🎉 تم حفظ فاتورة المشتريات وتحديث كميات المخزن والحسابات بنجاح!'
+                                  : '🎉 تم حفظ فاتورة المشتريات وتحديث الحسابات بنجاح!'),
+                        );
                       } else {
                         TopNotification.showWarning(context, isEng ? '⚠️ Error saving invoice.' : '⚠️حدث خطأ أثناء حفظ الفاتورة.');
                       }
@@ -1144,6 +1389,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -1176,9 +1422,50 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
 
 class _TempPurchaseItem {
   ProductModel? selectedProduct;
+  RawMaterialModel? selectedRawMaterial;
   final TextEditingController nameController = TextEditingController();
   final TextEditingController priceController = TextEditingController(text: '0');
   final TextEditingController qtyController = TextEditingController(text: '1');
+
+  bool get isLinked => selectedProduct != null || selectedRawMaterial != null;
+
+  bool get isBlankUnused => !isLinked && nameController.text.isEmpty;
+
+  void applyProduct(ProductModel prod, String priceText) {
+    selectedProduct = prod;
+    selectedRawMaterial = null;
+    nameController.text = prod.name;
+    if (prod.buyPrice > 0) {
+      priceController.text = priceText;
+    }
+    if ((double.tryParse(qtyController.text.trim()) ?? 0.0) <= 0) {
+      qtyController.text = '1';
+    }
+  }
+
+  void applyRawMaterial(RawMaterialModel rm, String priceText) {
+    selectedProduct = null;
+    selectedRawMaterial = rm;
+    nameController.text = rm.name;
+    if (rm.costPerUnit > 0) {
+      priceController.text = priceText;
+    }
+    if ((double.tryParse(qtyController.text.trim()) ?? 0.0) <= 0) {
+      qtyController.text = '1';
+    }
+  }
+
+  void clearSelection() {
+    selectedProduct = null;
+    selectedRawMaterial = null;
+    nameController.clear();
+  }
+
+  void dispose() {
+    nameController.dispose();
+    priceController.dispose();
+    qtyController.dispose();
+  }
 
   double get subtotal {
     final p = double.tryParse(priceController.text.trim()) ?? 0.0;
