@@ -307,7 +307,7 @@ class _DayClosingScreenState extends State<DayClosingScreen> {
       final dateStr = p.createdAt.length >= 10 ? p.createdAt.substring(0, 10) : p.createdAt;
       return dateStr == reportDate;
     }).toList();
-    final purchasesCost = filteredPurchases.fold(0.0, (sum, p) => sum + p.totalAmount);
+    final purchasesCost = filteredPurchases.fold(0.0, (sum, p) => sum + p.totalAmountIqd);
 
     // 2. Calculate Payroll Expenses for shift date
     final filteredPayments = payrollProvider.payments.where((p) => p.paymentDate == reportDate).toList();

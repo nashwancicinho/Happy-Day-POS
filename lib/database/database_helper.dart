@@ -195,6 +195,7 @@ class DatabaseHelper {
         await db.insert('settings', {'key': 'receipt_header', 'value': 'أهلاً وسهلاً بكم'});
         await db.insert('settings', {'key': 'receipt_footer', 'value': 'شكراً لزيارتكم'});
       }
+      await db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('usd_exchange_rate', '1500')");
     } catch (_) {}
 
     try {
@@ -265,10 +266,12 @@ class DatabaseHelper {
           address TEXT,
           notes TEXT,
           balance REAL DEFAULT 0.0,
+          balance_usd REAL DEFAULT 0.0,
           created_at TEXT
         );
       ''');
     } catch (_) {}
+    await _addColumnIfMissing(db, 'suppliers', 'balance_usd', 'REAL DEFAULT 0.0');
 
     // Purchases table
     try {
@@ -283,11 +286,15 @@ class DatabaseHelper {
           remaining_amount REAL NOT NULL,
           payment_status TEXT NOT NULL DEFAULT 'PAID',
           payment_method TEXT NOT NULL DEFAULT 'CASH',
+          currency TEXT NOT NULL DEFAULT 'IQD',
+          exchange_rate REAL NOT NULL DEFAULT 1.0,
           notes TEXT,
           created_at TEXT NOT NULL
         );
       ''');
     } catch (_) {}
+    await _addColumnIfMissing(db, 'purchases', 'currency', "TEXT NOT NULL DEFAULT 'IQD'");
+    await _addColumnIfMissing(db, 'purchases', 'exchange_rate', 'REAL NOT NULL DEFAULT 1.0');
 
     // Purchase Items table
     try {
@@ -315,11 +322,17 @@ class DatabaseHelper {
           amount REAL NOT NULL,
           payment_date TEXT NOT NULL,
           payment_method TEXT NOT NULL DEFAULT 'CASH',
+          currency TEXT NOT NULL DEFAULT 'IQD',
+          exchange_rate REAL NOT NULL DEFAULT 1.0,
+          iqd_amount REAL NOT NULL DEFAULT 0.0,
           notes TEXT,
           FOREIGN KEY(supplier_id) REFERENCES suppliers(id) ON DELETE CASCADE
         );
       ''');
     } catch (_) {}
+    await _addColumnIfMissing(db, 'supplier_payments', 'currency', "TEXT NOT NULL DEFAULT 'IQD'");
+    await _addColumnIfMissing(db, 'supplier_payments', 'exchange_rate', 'REAL NOT NULL DEFAULT 1.0');
+    await _addColumnIfMissing(db, 'supplier_payments', 'iqd_amount', 'REAL NOT NULL DEFAULT 0.0');
 
     // Raw Materials table
     try {
@@ -546,6 +559,7 @@ class DatabaseHelper {
     await db.insert('settings', {'key': 'currency_symbol', 'value': 'د.ع'});
     await db.insert('settings', {'key': 'receipt_header', 'value': 'أهلاً وسهلاً بكم'});
     await db.insert('settings', {'key': 'receipt_footer', 'value': 'شكراً لزيارتكم، نتمنى لكم يوماً سعيداً!'});
+    await db.insert('settings', {'key': 'usd_exchange_rate', 'value': '1500'});
 
     // Default Customer
     await db.insert('customers', {
@@ -612,7 +626,7 @@ class DatabaseHelper {
       await txn.delete('employee_advances');
       await txn.delete('salary_payments');
       await txn.rawUpdate('UPDATE customers SET balance = 0.0');
-      await txn.rawUpdate('UPDATE suppliers SET balance = 0.0');
+      await txn.rawUpdate('UPDATE suppliers SET balance = 0.0, balance_usd = 0.0');
       await txn.rawUpdate('UPDATE restaurant_tables SET status = 0');
     });
   }

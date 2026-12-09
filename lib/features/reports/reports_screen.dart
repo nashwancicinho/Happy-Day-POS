@@ -1452,7 +1452,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       return dateStr.startsWith(_getDatePrefix());
                     }).toList();
 
-                    final purchasesCost = filteredPurchases.fold(0.0, (sum, p) => sum + p.totalAmount);
+                    final purchasesCost = filteredPurchases.fold(0.0, (sum, p) => sum + p.totalAmountIqd);
                     final soldItemsCost = _netProfitReportData.fold(0.0, (sum, item) => sum + item.totalCost);
                     double materialsCost = purchasesCost > soldItemsCost ? purchasesCost : soldItemsCost;
 
@@ -2175,7 +2175,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       return dateStr.startsWith(_getDatePrefix());
     }).toList();
 
-    final purchasesCost = filteredPurchases.fold(0.0, (sum, p) => sum + p.totalAmount);
+    final purchasesCost = filteredPurchases.fold(0.0, (sum, p) => sum + p.totalAmountIqd);
     final soldItemsCost = _netProfitReportData.fold(0.0, (sum, item) => sum + item.totalCost);
     double materialsCost = purchasesCost > soldItemsCost ? purchasesCost : soldItemsCost;
 

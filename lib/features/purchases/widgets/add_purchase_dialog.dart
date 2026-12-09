@@ -32,6 +32,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
 
   String _paymentStatus = 'PAID'; // 'PAID', 'PARTIAL', 'UNPAID'
   String _paymentMethod = 'CASH';
+  String _invoiceCurrency = 'IQD'; // 'IQD' or 'USD'
   bool _updateInventory = true;
 
   final List<_TempPurchaseItem> _items = [];
@@ -64,6 +65,22 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
     return value.toStringAsFixed(3).replaceAll(RegExp(r'\.?0+$'), '');
   }
 
+  String _fmtMoney(double value, bool isUsd) {
+    if (!isUsd) return value.toStringAsFixed(0);
+    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+    return value.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+  }
+
+  String _prefillUnitCostText(double iqdCost) {
+    if (iqdCost <= 0) return '0';
+    if (_invoiceCurrency == 'USD') {
+      final rate = context.read<SettingsProvider>().usdExchangeRate;
+      final usdVal = iqdCost / (rate > 0 ? rate : 1.0);
+      return _fmtMoney(usdVal, true);
+    }
+    return _formatNumber(iqdCost);
+  }
+
   void _addProductToInvoice(ProductModel prod) {
     setState(() {
       final existingIndex = _items.indexWhere((it) => it.selectedProduct?.id == prod.id && prod.id != null);
@@ -71,10 +88,10 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
         final currentQty = double.tryParse(_items[existingIndex].qtyController.text.trim()) ?? 1.0;
         _items[existingIndex].qtyController.text = _formatNumber(currentQty + 1);
       } else if (_items.length == 1 && _items[0].isBlankUnused) {
-        _items[0].applyProduct(prod, prod.buyPrice > 0 ? _formatNumber(prod.buyPrice) : '0');
+        _items[0].applyProduct(prod, _prefillUnitCostText(prod.buyPrice));
       } else {
         final newItem = _TempPurchaseItem();
-        newItem.applyProduct(prod, prod.buyPrice > 0 ? _formatNumber(prod.buyPrice) : '0');
+        newItem.applyProduct(prod, _prefillUnitCostText(prod.buyPrice));
         _items.add(newItem);
       }
     });
@@ -87,10 +104,10 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
         final currentQty = double.tryParse(_items[existingIndex].qtyController.text.trim()) ?? 1.0;
         _items[existingIndex].qtyController.text = _formatNumber(currentQty + 1);
       } else if (_items.length == 1 && _items[0].isBlankUnused) {
-        _items[0].applyRawMaterial(rm, rm.costPerUnit > 0 ? _formatNumber(rm.costPerUnit) : '0');
+        _items[0].applyRawMaterial(rm, _prefillUnitCostText(rm.costPerUnit));
       } else {
         final newItem = _TempPurchaseItem();
-        newItem.applyRawMaterial(rm, rm.costPerUnit > 0 ? _formatNumber(rm.costPerUnit) : '0');
+        newItem.applyRawMaterial(rm, _prefillUnitCostText(rm.costPerUnit));
         _items.add(newItem);
       }
     });
@@ -524,6 +541,9 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
       rawMaterialsProvider = context.watch<RawMaterialsProvider>();
     } catch (_) {}
     final currencySymbol = settings.currencySymbol;
+    final usdRate = settings.usdExchangeRate;
+    final isUsdInvoice = _invoiceCurrency == 'USD';
+    final activeSymbol = isUsdInvoice ? '\$' : currencySymbol;
     final suppliers = purchasesProvider.suppliers;
     final products = productsProvider.allProducts;
     final rawMaterials = rawMaterialsProvider?.rawMaterials ?? const <RawMaterialModel>[];
@@ -531,6 +551,8 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
     final totalAmount = _calculatedTotalAmount;
     final paidAmount = _calculatedPaidAmount;
     final remainingAmount = _calculatedRemainingAmount;
+    final totalIqd = isUsdInvoice ? totalAmount * usdRate : totalAmount;
+    final paidIqd = isUsdInvoice ? paidAmount * usdRate : paidAmount;
 
     return Dialog(
       backgroundColor: isDark ? const Color(0xFF1F2937) : Colors.white,
@@ -643,7 +665,92 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 12),
+
+                      // Purchase Invoice Currency & Exchange Rate Card
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isUsdInvoice
+                              ? (isDark ? const Color(0xFF064E3B).withValues(alpha: 0.35) : Colors.green.shade50)
+                              : (isDark ? const Color(0xFF1E293B) : Colors.grey.shade100),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isUsdInvoice
+                                ? (isDark ? Colors.green.shade600 : Colors.green.shade300)
+                                : (isDark ? const Color(0xFF334155) : Colors.grey.shade300),
+                          ),
+                        ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              isEng ? 'Invoice Currency:' : 'عملة الفاتورة:',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: isDark ? Colors.white : Colors.black87,
+                              ),
+                            ),
+                            ChoiceChip(
+                              label: Text(
+                                isEng ? '🇮🇶 Iraqi Dinar ($currencySymbol)' : '🇮🇶 دينار عراقي ($currencySymbol)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: !isUsdInvoice ? Colors.white : (isDark ? Colors.grey.shade300 : Colors.black87),
+                                ),
+                              ),
+                              selected: !isUsdInvoice,
+                              selectedColor: AppColors.primary,
+                              backgroundColor: isDark ? const Color(0xFF374151) : Colors.white,
+                              onSelected: (selected) {
+                                if (selected && _invoiceCurrency != 'IQD') {
+                                  setState(() => _invoiceCurrency = 'IQD');
+                                }
+                              },
+                            ),
+                            ChoiceChip(
+                              label: Text(
+                                isEng ? '🇺🇸 US Dollar (\$)' : '🇺🇸 دولار أمريكي (\$)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: isUsdInvoice ? Colors.white : (isDark ? Colors.grey.shade300 : Colors.black87),
+                                ),
+                              ),
+                              selected: isUsdInvoice,
+                              selectedColor: Colors.green.shade700,
+                              backgroundColor: isDark ? const Color(0xFF374151) : Colors.white,
+                              onSelected: (selected) {
+                                if (selected && _invoiceCurrency != 'USD') {
+                                  setState(() => _invoiceCurrency = 'USD');
+                                }
+                              },
+                            ),
+                            if (isUsdInvoice)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.green.shade400),
+                                ),
+                                child: Text(
+                                  isEng
+                                      ? 'Settings Rate: 1\$ = ${_formatNumber(usdRate)} $currencySymbol (Debt kept in USD, drawer & cost in IQD)'
+                                      : 'سعر الصرف (من الإعدادات): 1\$ = ${_formatNumber(usdRate)} $currencySymbol • الدين بالدولار والخصم والكلفة بالدينار',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: isDark ? const Color(0xFF34D399) : Colors.green.shade900,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
 
                       // Items Section Header
                       Row(
@@ -781,7 +888,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                 Expanded(
                                   flex: 2,
                                   child: Text(
-                                    isEng ? 'Buy Price ($currencySymbol)' : 'سعر الشراء ($currencySymbol)',
+                                    isEng ? 'Buy Price ($activeSymbol)' : 'سعر الشراء ($activeSymbol)',
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
@@ -852,11 +959,11 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                                   if (!mounted) return;
                                                   if (res is ProductModel) {
                                                     setState(() {
-                                                      item.applyProduct(res, res.buyPrice > 0 ? _formatNumber(res.buyPrice) : item.priceController.text);
+                                                      item.applyProduct(res, res.buyPrice > 0 ? _prefillUnitCostText(res.buyPrice) : item.priceController.text);
                                                     });
                                                   } else if (res is RawMaterialModel) {
                                                     setState(() {
-                                                      item.applyRawMaterial(res, res.costPerUnit > 0 ? _formatNumber(res.costPerUnit) : item.priceController.text);
+                                                      item.applyRawMaterial(res, res.costPerUnit > 0 ? _prefillUnitCostText(res.costPerUnit) : item.priceController.text);
                                                     });
                                                   } else if (res == 'CUSTOM') {
                                                     setState(() {
@@ -981,14 +1088,14 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                           flex: 2,
                                           child: TextFormField(
                                             controller: item.priceController,
-                                            keyboardType: TextInputType.number,
+                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                             textAlign: TextAlign.center,
                                             style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                                             decoration: InputDecoration(
                                               isDense: true,
                                               contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                              hintText: isEng ? 'Price' : 'السعر',
+                                              hintText: isEng ? 'Price ($activeSymbol)' : 'السعر ($activeSymbol)',
                                               hintStyle: TextStyle(color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
                                             ),
                                             onChanged: (_) => setState(() {}),
@@ -1001,7 +1108,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                           flex: 2,
                                           child: TextFormField(
                                             controller: item.qtyController,
-                                            keyboardType: TextInputType.number,
+                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                             textAlign: TextAlign.center,
                                             style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                                             decoration: InputDecoration(
@@ -1020,7 +1127,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                         Expanded(
                                           flex: 2,
                                           child: Text(
-                                            '${item.subtotal.toStringAsFixed(0)} $currencySymbol',
+                                            '${_fmtMoney(item.subtotal, isUsdInvoice)} $activeSymbol',
                                             style: TextStyle(
                                               fontWeight: FontWeight.bold,
                                               fontSize: 13,
@@ -1150,10 +1257,10 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                             if (_paymentStatus == 'PARTIAL') ...[
                               TextFormField(
                                 controller: _paidAmountController,
-                                keyboardType: TextInputType.number,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                                 decoration: InputDecoration(
-                                  labelText: isEng ? 'Currently Paid Amount ($currencySymbol) *' : 'المبلغ المدفوع حلياً ($currencySymbol) *',
+                                  labelText: isEng ? 'Currently Paid Amount ($activeSymbol) *' : 'المبلغ المدفوع حالياً ($activeSymbol) *',
                                   labelStyle: TextStyle(color: isDark ? Colors.grey.shade300 : null),
                                   prefixIcon: Padding(
                                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1161,7 +1268,7 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                                       widthFactor: 1.0,
                                       heightFactor: 1.0,
                                       child: Text(
-                                        currencySymbol,
+                                        activeSymbol,
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           fontSize: 13,
@@ -1184,19 +1291,27 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                               children: [
                                 _buildSummaryBox(
                                   isEng ? 'Total Invoice' : 'إجمالي الفاتورة',
-                                  '${totalAmount.toStringAsFixed(0)} $currencySymbol',
+                                  '${_fmtMoney(totalAmount, isUsdInvoice)} $activeSymbol',
                                   isDark ? const Color(0xFF818CF8) : Colors.indigo,
                                   isDark,
+                                  subValue: isUsdInvoice ? '≈ ${totalIqd.toStringAsFixed(0)} $currencySymbol' : null,
                                 ),
                                 _buildSummaryBox(
                                   isEng ? 'Paid Amount' : 'المبلغ المدفوع',
-                                  '${paidAmount.toStringAsFixed(0)} $currencySymbol',
+                                  '${_fmtMoney(paidAmount, isUsdInvoice)} $activeSymbol',
                                   isDark ? const Color(0xFF34D399) : Colors.green.shade800,
                                   isDark,
+                                  subValue: (isUsdInvoice && paidAmount > 0)
+                                      ? (isEng
+                                          ? 'Drawer Out: ${paidIqd.toStringAsFixed(0)} $currencySymbol'
+                                          : 'يُخصم من الصندوق: ${paidIqd.toStringAsFixed(0)} $currencySymbol')
+                                      : null,
                                 ),
                                 _buildSummaryBox(
-                                  isEng ? 'Supplier Remaining Debt' : 'الدين المتبقي للمورد',
-                                  '${remainingAmount.toStringAsFixed(0)} $currencySymbol',
+                                  isUsdInvoice
+                                      ? (isEng ? 'Supplier Debt (USD)' : 'دين المورد بالدولار')
+                                      : (isEng ? 'Supplier Remaining Debt' : 'الدين المتبقي للمورد'),
+                                  '${_fmtMoney(remainingAmount, isUsdInvoice)} $activeSymbol',
                                   isDark ? const Color(0xFFF87171) : Colors.red.shade800,
                                   isDark,
                                 ),
@@ -1334,6 +1449,8 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
                         remainingAmount: remainingAmount,
                         paymentStatus: _paymentStatus,
                         paymentMethod: _paymentMethod,
+                        currency: _invoiceCurrency,
+                        exchangeRate: isUsdInvoice ? usdRate : 1.0,
                         notes: _notesController.text.trim(),
                         createdAt: DateTime.now().toIso8601String(),
                         items: purchaseItems,
@@ -1395,7 +1512,13 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
     );
   }
 
-  Widget _buildSummaryBox(String label, String value, Color color, bool isDark) {
+  Widget _buildSummaryBox(
+    String label,
+    String value,
+    Color color,
+    bool isDark, {
+    String? subValue,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
@@ -1414,6 +1537,17 @@ class _AddPurchaseDialogState extends State<AddPurchaseDialog> {
           ),
           const SizedBox(height: 2),
           Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
+          if (subValue != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              subValue,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+              ),
+            ),
+          ],
         ],
       ),
     );

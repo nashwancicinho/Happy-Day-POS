@@ -4,7 +4,8 @@ class SupplierModel {
   final String? phone;
   final String? address;
   final String? notes;
-  final double balance; // Debt owed to supplier (المبلغ المستحق للمورد)
+  final double balance; // Debt owed to supplier in IQD (المبلغ المستحق للمورد بالدينار)
+  final double balanceUsd; // Debt owed to supplier in USD (المبلغ المستحق للمورد بالدولار)
   final String? createdAt;
 
   const SupplierModel({
@@ -14,8 +15,11 @@ class SupplierModel {
     this.address,
     this.notes,
     this.balance = 0.0,
+    this.balanceUsd = 0.0,
     this.createdAt,
   });
+
+  bool get hasAnyDebt => balance > 0 || balanceUsd > 0;
 
   SupplierModel copyWith({
     int? id,
@@ -24,6 +28,7 @@ class SupplierModel {
     String? address,
     String? notes,
     double? balance,
+    double? balanceUsd,
     String? createdAt,
   }) {
     return SupplierModel(
@@ -33,6 +38,7 @@ class SupplierModel {
       address: address ?? this.address,
       notes: notes ?? this.notes,
       balance: balance ?? this.balance,
+      balanceUsd: balanceUsd ?? this.balanceUsd,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -45,6 +51,7 @@ class SupplierModel {
       'address': address,
       'notes': notes,
       'balance': balance,
+      'balance_usd': balanceUsd,
       'created_at': createdAt ?? DateTime.now().toIso8601String(),
     };
   }
@@ -57,6 +64,7 @@ class SupplierModel {
       address: map['address'] as String?,
       notes: map['notes'] as String?,
       balance: (map['balance'] as num?)?.toDouble() ?? 0.0,
+      balanceUsd: (map['balance_usd'] as num?)?.toDouble() ?? 0.0,
       createdAt: map['created_at'] as String?,
     );
   }

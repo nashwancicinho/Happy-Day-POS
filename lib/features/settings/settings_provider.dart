@@ -21,6 +21,16 @@ class SettingsProvider extends ChangeNotifier {
   String get storeAddress => _settings['store_address'] ?? '';
   double get taxRate => double.tryParse(_settings['tax_rate'] ?? '0.0') ?? 0.0;
   String get currencySymbol => _settings['currency_symbol'] ?? 'د.ع';
+  double get usdExchangeRate {
+    final val = double.tryParse(_settings['usd_exchange_rate'] ?? '1500') ?? 1500.0;
+    return val > 0 ? val : 1500.0;
+  }
+
+  Future<void> setUsdExchangeRate(double rate) async {
+    if (rate <= 0) return;
+    final formatted = rate == rate.roundToDouble() ? rate.toStringAsFixed(0) : rate.toString();
+    await updateSetting('usd_exchange_rate', formatted);
+  }
   String get receiptHeader => _settings['receipt_header'] ?? 'أهلاً وسهلاً بكم';
   String get receiptFooter => _settings['receipt_footer'] ?? 'شكراً لزيارتكم';
   String get cashierPrinter => _settings['cashier_printer'] ?? 'طابعة الكاشير الرئيسية (POS-80)';

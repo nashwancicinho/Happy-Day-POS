@@ -23,6 +23,7 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
   late TextEditingController _addressController;
   late TextEditingController _notesController;
   late TextEditingController _initialDebtController;
+  late TextEditingController _initialDebtUsdController;
 
   @override
   void initState() {
@@ -32,6 +33,10 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
     _addressController = TextEditingController(text: widget.supplierToEdit?.address ?? '');
     _notesController = TextEditingController(text: widget.supplierToEdit?.notes ?? '');
     _initialDebtController = TextEditingController(text: widget.supplierToEdit?.balance.toStringAsFixed(0) ?? '0');
+    final usdVal = widget.supplierToEdit?.balanceUsd ?? 0.0;
+    _initialDebtUsdController = TextEditingController(
+      text: usdVal == usdVal.roundToDouble() ? usdVal.toStringAsFixed(0) : usdVal.toStringAsFixed(2),
+    );
   }
 
   @override
@@ -41,6 +46,7 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
     _addressController.dispose();
     _notesController.dispose();
     _initialDebtController.dispose();
+    _initialDebtUsdController.dispose();
     super.dispose();
   }
 
@@ -116,17 +122,43 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
                 ),
                 const SizedBox(height: 14),
                 if (!isEditing) ...[
-                  TextFormField(
-                    controller: _initialDebtController,
-                    keyboardType: TextInputType.number,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                    decoration: InputDecoration(
-                      labelText: isEng ? 'Initial Previous Debt (If any)' : 'الدين السابق المتبقي للمورد (إن وجد)',
-                      labelStyle: TextStyle(color: isDark ? Colors.grey.shade300 : null),
-                      prefixIcon: Icon(Icons.account_balance_wallet, color: isDark ? Colors.orange.shade300 : Colors.orange),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      helperText: isEng ? 'Enter amount if you owe previous debt before using system' : 'أدخل المبلغ إذا كان لديك دين سابق للمورد قبل استخدام النظام',
-                      helperStyle: TextStyle(color: isDark ? Colors.grey.shade400 : null),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _initialDebtController,
+                          keyboardType: TextInputType.number,
+                          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                          decoration: InputDecoration(
+                            labelText: isEng ? 'Initial Debt (IQD)' : 'دين سابق (د.ع)',
+                            labelStyle: TextStyle(color: isDark ? Colors.grey.shade300 : null),
+                            prefixIcon: Icon(Icons.account_balance_wallet, color: isDark ? Colors.orange.shade300 : Colors.orange),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _initialDebtUsdController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                          decoration: InputDecoration(
+                            labelText: isEng ? 'Initial Debt (USD \$)' : 'دين سابق بالدولار (\$)',
+                            labelStyle: TextStyle(color: isDark ? Colors.grey.shade300 : null),
+                            prefixIcon: Icon(Icons.attach_money, color: isDark ? Colors.green.shade300 : Colors.green),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      isEng ? 'Enter previous balance owed to supplier (if any)' : 'أدخل الرصيد السابق المستحق للمورد بالدينار أو الدولار (إن وجد)',
+                      style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade400 : Colors.grey.shade600),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -169,6 +201,7 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
             if (!_formKey.currentState!.validate()) return;
             final provider = context.read<PurchasesProvider>();
             final initialDebt = double.tryParse(_initialDebtController.text.trim()) ?? 0.0;
+            final initialDebtUsd = double.tryParse(_initialDebtUsdController.text.trim()) ?? 0.0;
 
             if (isEditing) {
               final updated = widget.supplierToEdit!.copyWith(
@@ -188,6 +221,7 @@ class _AddSupplierDialogState extends State<AddSupplierDialog> {
                 address: _addressController.text.trim(),
                 notes: _notesController.text.trim(),
                 balance: initialDebt,
+                balanceUsd: initialDebtUsd,
               );
               await provider.addSupplier(newSupplier);
               if (!context.mounted) return;

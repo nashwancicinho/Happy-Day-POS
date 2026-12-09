@@ -27,6 +27,12 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
   DateTime? _selectedPurchaseDate;
   String _quickDateFilter = 'ALL'; // 'ALL', 'TODAY', 'YESTERDAY', 'MONTH', 'CUSTOM'
 
+  String _fmtMoney(double val, {bool isUsd = false}) {
+    if (!isUsd) return val.toStringAsFixed(0);
+    if (val == val.roundToDouble()) return val.toStringAsFixed(0);
+    return val.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+  }
+
   @override
   void initState() {
     super.initState();
@@ -191,7 +197,9 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                       Expanded(
                         child: _buildSummaryCard(
                           title: isEng ? 'Supplier Debts (Payable)' : 'ديون الموردين (كم أنا مدين له)',
-                          value: '${provider.totalSuppliersDebt.toStringAsFixed(0)} $currencySym',
+                          value: provider.totalSuppliersDebtUsd > 0
+                              ? '${provider.totalSuppliersDebt.toStringAsFixed(0)} $currencySym  |  ${_fmtMoney(provider.totalSuppliersDebtUsd, isUsd: true)} \$'
+                              : '${provider.totalSuppliersDebt.toStringAsFixed(0)} $currencySym',
                           icon: Icons.error_outline,
                           color: isDark ? const Color(0xFFF87171) : Colors.red.shade800,
                           isDark: isDark,
@@ -438,7 +446,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                                   ),
                                   const SizedBox(width: 10),
                                   Text(
-                                    '${isEng ? "Total:" : "المجموع:"} ${filteredPurchases.fold<double>(0.0, (sum, p) => sum + p.totalAmount).toStringAsFixed(0)} $currencySym',
+                                    '${isEng ? "Total:" : "المجموع:"} ${filteredPurchases.fold<double>(0.0, (sum, p) => sum + p.totalAmountIqd).toStringAsFixed(0)} $currencySym',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.bold,
@@ -617,6 +625,25 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                     style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 11),
                   ),
                 ),
+                if (invoice.isUsd) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withValues(alpha: isDark ? 0.25 : 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.green.shade400),
+                    ),
+                    child: Text(
+                      'USD \$ (${invoice.exchangeRate.toStringAsFixed(0)})',
+                      style: TextStyle(
+                        color: isDark ? const Color(0xFF34D399) : Colors.green.shade800,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
             subtitle: Text(
@@ -625,13 +652,29 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                   : 'المورد: ${invoice.supplierName} • التاريخ: ${invoice.createdAt.split("T").first}',
               style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
             ),
-            trailing: Text(
-              '${invoice.totalAmount.toStringAsFixed(0)} $currencySym',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-                color: isDark ? const Color(0xFF818CF8) : Colors.indigo,
-              ),
+            trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  invoice.isUsd
+                      ? '${_fmtMoney(invoice.totalAmount, isUsd: true)} \$'
+                      : '${invoice.totalAmount.toStringAsFixed(0)} $currencySym',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: isDark ? const Color(0xFF818CF8) : Colors.indigo,
+                  ),
+                ),
+                if (invoice.isUsd)
+                  Text(
+                    '≈ ${invoice.totalAmountIqd.toStringAsFixed(0)} $currencySym',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? Colors.grey.shade400 : Colors.grey.shade700,
+                    ),
+                  ),
+              ],
             ),
             children: [
               Padding(
@@ -643,14 +686,26 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          isEng ? 'Paid Amount: ${invoice.paidAmount.toStringAsFixed(0)} $currencySym' : 'المبلغ المدفوع: ${invoice.paidAmount.toStringAsFixed(0)} د.ع',
+                          invoice.isUsd
+                              ? (isEng
+                                  ? 'Paid: ${_fmtMoney(invoice.paidAmount, isUsd: true)} \$ (${invoice.paidAmountIqd.toStringAsFixed(0)} $currencySym)'
+                                  : 'المبلغ المدفوع: ${_fmtMoney(invoice.paidAmount, isUsd: true)} \$ (خُصم ${invoice.paidAmountIqd.toStringAsFixed(0)} $currencySym)')
+                              : (isEng
+                                  ? 'Paid Amount: ${invoice.paidAmount.toStringAsFixed(0)} $currencySym'
+                                  : 'المبلغ المدفوع: ${invoice.paidAmount.toStringAsFixed(0)} $currencySym'),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: isDark ? const Color(0xFF34D399) : Colors.green,
                           ),
                         ),
                         Text(
-                          isEng ? 'Remaining Debt to Supplier: ${invoice.remainingAmount.toStringAsFixed(0)} $currencySym' : 'الدين المتبقي للمورد: ${invoice.remainingAmount.toStringAsFixed(0)} د.ع',
+                          invoice.isUsd
+                              ? (isEng
+                                  ? 'Remaining USD Debt: ${_fmtMoney(invoice.remainingAmount, isUsd: true)} \$'
+                                  : 'الدين المتبقي للمورد بالدولار: ${_fmtMoney(invoice.remainingAmount, isUsd: true)} \$')
+                              : (isEng
+                                  ? 'Remaining Debt to Supplier: ${invoice.remainingAmount.toStringAsFixed(0)} $currencySym'
+                                  : 'الدين المتبقي للمورد: ${invoice.remainingAmount.toStringAsFixed(0)} $currencySym'),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: isDark ? const Color(0xFFF87171) : Colors.red.shade800,
@@ -692,11 +747,11 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                             ),
                             const Spacer(),
                             Text(
-                              '${item.quantity} × ${item.unitPrice.toStringAsFixed(0)} $currencySym = ',
+                              '${item.quantity} × ${_fmtMoney(item.unitPrice, isUsd: invoice.isUsd)} ${invoice.isUsd ? "\$" : currencySym} = ',
                               style: TextStyle(fontSize: 12, color: isDark ? Colors.grey.shade300 : Colors.black87),
                             ),
                             Text(
-                              '${item.subtotal.toStringAsFixed(0)} $currencySym',
+                              '${_fmtMoney(item.subtotal, isUsd: invoice.isUsd)} ${invoice.isUsd ? "\$" : currencySym}',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
@@ -741,7 +796,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
       itemCount: suppliers.length,
       itemBuilder: (context, index) {
         final supplier = suppliers[index];
-        final hasDebt = supplier.balance > 0;
+        final hasDebt = supplier.hasAnyDebt;
 
         return Card(
           color: isDark ? const Color(0xFF1F2937) : Colors.white,
@@ -806,16 +861,26 @@ class _PurchasesScreenState extends State<PurchasesScreen> with SingleTickerProv
                       isEng ? 'Debt Payable to Supplier:' : 'الدين المستحق له:',
                       style: TextStyle(fontSize: 11, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700),
                     ),
-                    Text(
-                      '${supplier.balance.toStringAsFixed(0)} $currencySym',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                        color: hasDebt
-                            ? (isDark ? const Color(0xFFF87171) : Colors.red.shade800)
-                            : (isDark ? const Color(0xFF34D399) : Colors.green.shade700),
+                    if (supplier.balance > 0 || supplier.balanceUsd <= 0)
+                      Text(
+                        '${supplier.balance.toStringAsFixed(0)} $currencySym',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          color: supplier.balance > 0
+                              ? (isDark ? const Color(0xFFF87171) : Colors.red.shade800)
+                              : (isDark ? const Color(0xFF34D399) : Colors.green.shade700),
+                        ),
                       ),
-                    ),
+                    if (supplier.balanceUsd > 0)
+                      Text(
+                        '${_fmtMoney(supplier.balanceUsd, isUsd: true)} \$',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          color: isDark ? const Color(0xFFF87171) : Colors.red.shade800,
+                        ),
+                      ),
                     const SizedBox(height: 6),
                     Row(
                       mainAxisSize: MainAxisSize.min,

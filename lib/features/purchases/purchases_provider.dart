@@ -15,9 +15,10 @@ class PurchasesProvider extends ChangeNotifier {
   List<PurchaseInvoiceModel> get purchases => _purchases;
   bool get isLoading => _isLoading;
 
-  double get totalPurchasesAmount => _purchases.fold(0.0, (sum, item) => sum + item.totalAmount);
-  double get totalPaidAmount => _purchases.fold(0.0, (sum, item) => sum + item.paidAmount);
+  double get totalPurchasesAmount => _purchases.fold(0.0, (sum, item) => sum + item.totalAmountIqd);
+  double get totalPaidAmount => _purchases.fold(0.0, (sum, item) => sum + item.paidAmountIqd);
   double get totalSuppliersDebt => _suppliers.fold(0.0, (sum, item) => sum + item.balance);
+  double get totalSuppliersDebtUsd => _suppliers.fold(0.0, (sum, item) => sum + item.balanceUsd);
 
   Future<void> loadAllData() async {
     _isLoading = true;
@@ -75,6 +76,8 @@ class PurchasesProvider extends ChangeNotifier {
     required String supplierName,
     required double amount,
     required String paymentMethod,
+    String currency = 'IQD',
+    double exchangeRate = 1.0,
     String? notes,
   }) async {
     final success = await _repository.paySupplierDebt(
@@ -82,6 +85,8 @@ class PurchasesProvider extends ChangeNotifier {
       supplierName: supplierName,
       amount: amount,
       paymentMethod: paymentMethod,
+      currency: currency,
+      exchangeRate: exchangeRate,
       notes: notes,
     );
     await loadAllData();

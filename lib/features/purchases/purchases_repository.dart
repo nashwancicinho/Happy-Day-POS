@@ -12,12 +12,14 @@ class PurchasesRepository {
 
   Future<List<SupplierModel>> getAllSuppliers() async {
     final db = await _dbHelper.database;
+    await _ensurePurchaseColumns(db);
     final maps = await db.query('suppliers', orderBy: 'id DESC');
     return maps.map((e) => SupplierModel.fromMap(e)).toList();
   }
 
   Future<int> insertSupplier(SupplierModel supplier) async {
     final db = await _dbHelper.database;
+    await _ensurePurchaseColumns(db);
     return await db.insert(
       'suppliers',
       supplier.toMap(),
@@ -27,6 +29,7 @@ class PurchasesRepository {
 
   Future<int> updateSupplier(SupplierModel supplier) async {
     final db = await _dbHelper.database;
+    await _ensurePurchaseColumns(db);
     return await db.update(
       'suppliers',
       supplier.toMap(),
@@ -46,14 +49,24 @@ class PurchasesRepository {
 
   // --- PURCHASES METHODS ---
 
-  Future<void> _ensurePurchaseColumns(Database db) async {
+  Future<void> _addColumnIfMissing(Database db, String table, String column, String definition) async {
     try {
-      final cols = await db.rawQuery('PRAGMA table_info(purchase_items)');
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
       final colNames = cols.map((c) => c['name'] as String).toSet();
-      if (!colNames.contains('raw_material_id')) {
-        await db.execute('ALTER TABLE purchase_items ADD COLUMN raw_material_id INTEGER;');
+      if (!colNames.contains(column)) {
+        await db.execute('ALTER TABLE $table ADD COLUMN $column $definition;');
       }
     } catch (_) {}
+  }
+
+  Future<void> _ensurePurchaseColumns(Database db) async {
+    await _addColumnIfMissing(db, 'purchase_items', 'raw_material_id', 'INTEGER');
+    await _addColumnIfMissing(db, 'suppliers', 'balance_usd', 'REAL DEFAULT 0.0');
+    await _addColumnIfMissing(db, 'purchases', 'currency', "TEXT NOT NULL DEFAULT 'IQD'");
+    await _addColumnIfMissing(db, 'purchases', 'exchange_rate', 'REAL NOT NULL DEFAULT 1.0');
+    await _addColumnIfMissing(db, 'supplier_payments', 'currency', "TEXT NOT NULL DEFAULT 'IQD'");
+    await _addColumnIfMissing(db, 'supplier_payments', 'exchange_rate', 'REAL NOT NULL DEFAULT 1.0');
+    await _addColumnIfMissing(db, 'supplier_payments', 'iqd_amount', 'REAL NOT NULL DEFAULT 0.0');
   }
 
   Future<bool> _updateProductStock(
@@ -149,6 +162,9 @@ class PurchasesRepository {
 
     try {
       await db.transaction((txn) async {
+        final isUsd = invoice.isUsd;
+        final rate = invoice.effectiveRate;
+
         // 1. Insert Purchase Invoice Header
         final purchaseId = await txn.insert('purchases', invoice.toMap());
 
@@ -156,6 +172,7 @@ class PurchasesRepository {
         for (var item in invoice.items) {
           int? resolvedProductId = item.productId;
           int? resolvedRawMaterialId = item.rawMaterialId;
+          final costPerUnitIqd = item.unitPrice * rate;
 
           if (updateInventory) {
             if (resolvedProductId != null) {
@@ -163,14 +180,14 @@ class PurchasesRepository {
                 txn,
                 productId: resolvedProductId,
                 addedQty: item.quantity,
-                unitPrice: item.unitPrice,
+                unitPrice: costPerUnitIqd,
               );
             } else if (resolvedRawMaterialId != null) {
               await _updateRawMaterialStock(
                 txn,
                 rawMaterialId: resolvedRawMaterialId,
                 addedQty: item.quantity,
-                unitPrice: item.unitPrice,
+                unitPrice: costPerUnitIqd,
               );
             } else {
               // Fallback: match manually-typed item names against products or raw_materials
@@ -189,7 +206,7 @@ class PurchasesRepository {
                     txn,
                     productId: resolvedProductId,
                     addedQty: item.quantity,
-                    unitPrice: item.unitPrice,
+                    unitPrice: costPerUnitIqd,
                   );
                 } else {
                   final matchedRm = await txn.query(
@@ -205,7 +222,7 @@ class PurchasesRepository {
                       txn,
                       rawMaterialId: resolvedRawMaterialId,
                       addedQty: item.quantity,
-                      unitPrice: item.unitPrice,
+                      unitPrice: costPerUnitIqd,
                     );
                   }
                 }
@@ -220,26 +237,28 @@ class PurchasesRepository {
           await txn.insert('purchase_items', itemToSave.toMap(purchaseId));
         }
 
-        // 3. Update Supplier Balance if there is a remaining debt
+        // 3. Update Supplier Balance in the invoice currency (USD or IQD) if there is remaining debt
         if (invoice.remainingAmount > 0) {
+          final balanceCol = isUsd ? 'balance_usd' : 'balance';
           final suppRes = await txn.query(
             'suppliers',
-            columns: ['balance'],
+            columns: [balanceCol],
             where: 'id = ?',
             whereArgs: [invoice.supplierId],
           );
-          final currentBal = suppRes.isNotEmpty ? ((suppRes.first['balance'] as num?)?.toDouble() ?? 0.0) : 0.0;
+          final currentBal = suppRes.isNotEmpty ? ((suppRes.first[balanceCol] as num?)?.toDouble() ?? 0.0) : 0.0;
           final newBal = currentBal + invoice.remainingAmount;
           await txn.update(
             'suppliers',
-            {'balance': newBal},
+            {balanceCol: newBal},
             where: 'id = ?',
             whereArgs: [invoice.supplierId],
           );
         }
 
-        // 4. Record Cash Transaction Out for paid amount if paidAmount > 0 and open shift exists
+        // 4. Record Cash Transaction Out in IQD for paid amount if paidAmount > 0 and open shift exists
         if (invoice.paidAmount > 0) {
+          final iqdPaidAmount = invoice.paidAmount * rate;
           final openShiftRes = await txn.query(
             'shifts',
             where: 'status = ?',
@@ -250,11 +269,14 @@ class PurchasesRepository {
 
           if (openShiftRes.isNotEmpty) {
             final shiftId = openShiftRes.first['id'] as int;
+            final usdDetails = isUsd
+                ? ' (${_fmtAmount(invoice.paidAmount)}\$ × ${rate.toStringAsFixed(0)} د.ع)'
+                : '';
             await txn.insert('cash_transactions', {
               'shift_id': shiftId,
               'type': 'OUT',
-              'amount': invoice.paidAmount,
-              'reason': 'دفعة فاتورة مشتريات #${invoice.invoiceNumber} - ${invoice.supplierName}',
+              'amount': iqdPaidAmount,
+              'reason': 'دفعة فاتورة مشتريات #${invoice.invoiceNumber} - ${invoice.supplierName}$usdDetails',
               'created_at': DateTime.now().toIso8601String(),
             });
           }
@@ -283,18 +305,29 @@ class PurchasesRepository {
 
   // --- SUPPLIER PAYMENTS & DEBTS ---
 
+  String _fmtAmount(double val) {
+    if (val == val.roundToDouble()) return val.toStringAsFixed(0);
+    return val.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+  }
+
   Future<bool> paySupplierDebt({
     required int supplierId,
     required String supplierName,
     required double amount,
     required String paymentMethod,
+    String currency = 'IQD',
+    double exchangeRate = 1.0,
     String? notes,
   }) async {
     final db = await _dbHelper.database;
+    await _ensurePurchaseColumns(db);
 
     try {
       await db.transaction((txn) async {
         final nowStr = DateTime.now().toIso8601String();
+        final isUsd = currency.toUpperCase() == 'USD';
+        final effectiveRate = isUsd ? (exchangeRate > 0 ? exchangeRate : 1.0) : 1.0;
+        final iqdOutAmount = amount * effectiveRate;
 
         // 1. Insert Payment Record
         await txn.insert('supplier_payments', {
@@ -302,27 +335,32 @@ class PurchasesRepository {
           'amount': amount,
           'payment_date': nowStr,
           'payment_method': paymentMethod,
+          'currency': isUsd ? 'USD' : 'IQD',
+          'exchange_rate': effectiveRate,
+          'iqd_amount': iqdOutAmount,
           'notes': notes,
         });
 
-        // 2. Reduce Supplier Debt Balance
+        // 2. Reduce Supplier Debt Balance in the matching currency
+        final balanceCol = isUsd ? 'balance_usd' : 'balance';
         final suppRes = await txn.query(
           'suppliers',
-          columns: ['balance'],
+          columns: [balanceCol],
           where: 'id = ?',
           whereArgs: [supplierId],
         );
-        final currentBal = suppRes.isNotEmpty ? ((suppRes.first['balance'] as num?)?.toDouble() ?? 0.0) : 0.0;
-        final newBal = (currentBal - amount).clamp(0.0, double.infinity);
+        final currentBal = suppRes.isNotEmpty ? ((suppRes.first[balanceCol] as num?)?.toDouble() ?? 0.0) : 0.0;
+        final rawRemaining = currentBal - amount;
+        final newBal = rawRemaining <= 0.0001 ? 0.0 : rawRemaining;
 
         await txn.update(
           'suppliers',
-          {'balance': newBal},
+          {balanceCol: newBal},
           where: 'id = ?',
           whereArgs: [supplierId],
         );
 
-        // 3. Record Cash Out Transaction in current Open Shift
+        // 3. Record Cash Out Transaction in IQD in current Open Shift
         final openShiftRes = await txn.query(
           'shifts',
           where: 'status = ?',
@@ -333,11 +371,15 @@ class PurchasesRepository {
 
         if (openShiftRes.isNotEmpty) {
           final shiftId = openShiftRes.first['id'] as int;
+          final usdInfo = isUsd
+              ? ' (${_fmtAmount(amount)}\$ × ${effectiveRate.toStringAsFixed(0)} = ${iqdOutAmount.toStringAsFixed(0)} د.ع)'
+              : '';
+          final noteInfo = notes != null && notes.isNotEmpty ? ' ($notes)' : '';
           await txn.insert('cash_transactions', {
             'shift_id': shiftId,
             'type': 'OUT',
-            'amount': amount,
-            'reason': 'تسديد دين للمورد: $supplierName ${notes != null && notes.isNotEmpty ? "($notes)" : ""}',
+            'amount': iqdOutAmount,
+            'reason': 'تسديد دين للمورد: $supplierName$usdInfo$noteInfo',
             'created_at': nowStr,
           });
         }

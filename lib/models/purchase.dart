@@ -78,6 +78,8 @@ class PurchaseInvoiceModel {
   final double remainingAmount;
   final String paymentStatus; // 'PAID', 'PARTIAL', 'UNPAID'
   final String paymentMethod; // 'CASH', 'BANK'
+  final String currency; // 'IQD', 'USD'
+  final double exchangeRate; // IQD per 1 USD when currency == 'USD', 1.0 otherwise
   final String? notes;
   final String createdAt;
   final List<PurchaseItemModel> items;
@@ -92,10 +94,19 @@ class PurchaseInvoiceModel {
     required this.remainingAmount,
     required this.paymentStatus,
     this.paymentMethod = 'CASH',
+    this.currency = 'IQD',
+    this.exchangeRate = 1.0,
     this.notes,
     required this.createdAt,
     this.items = const [],
   });
+
+  bool get isUsd => currency.toUpperCase() == 'USD';
+  String get currencySymbol => isUsd ? '\$' : 'د.ع';
+  double get effectiveRate => isUsd ? (exchangeRate > 0 ? exchangeRate : 1.0) : 1.0;
+  double get totalAmountIqd => totalAmount * effectiveRate;
+  double get paidAmountIqd => paidAmount * effectiveRate;
+  double get remainingAmountIqd => remainingAmount * effectiveRate;
 
   Map<String, dynamic> toMap() {
     return {
@@ -108,12 +119,15 @@ class PurchaseInvoiceModel {
       'remaining_amount': remainingAmount,
       'payment_status': paymentStatus,
       'payment_method': paymentMethod,
+      'currency': currency,
+      'exchange_rate': effectiveRate,
       'notes': notes,
       'created_at': createdAt,
     };
   }
 
   factory PurchaseInvoiceModel.fromMap(Map<String, dynamic> map, {List<PurchaseItemModel> items = const []}) {
+    final currencyStr = (map['currency'] as String? ?? 'IQD').toUpperCase();
     return PurchaseInvoiceModel(
       id: map['id'] as int?,
       supplierId: map['supplier_id'] as int? ?? 0,
@@ -124,6 +138,8 @@ class PurchaseInvoiceModel {
       remainingAmount: (map['remaining_amount'] as num?)?.toDouble() ?? 0.0,
       paymentStatus: map['payment_status'] as String? ?? 'PAID',
       paymentMethod: map['payment_method'] as String? ?? 'CASH',
+      currency: currencyStr,
+      exchangeRate: (map['exchange_rate'] as num?)?.toDouble() ?? 1.0,
       notes: map['notes'] as String?,
       createdAt: map['created_at'] as String? ?? DateTime.now().toIso8601String(),
       items: items,

@@ -55,6 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _barcodePrinterController;
   late TextEditingController _logoPathController;
   late TextEditingController _backupFolderController;
+  late TextEditingController _usdExchangeRateController;
   String _selectedLogoIcon = 'storefront';
   String _selectedCurrency = 'د.ع';
   String _selectedHomeScreenMode = 'both';
@@ -91,6 +92,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _barcodePrinterController = TextEditingController(text: settings.barcodePrinter);
     _logoPathController = TextEditingController(text: settings.storeLogoPath);
     _backupFolderController = TextEditingController(text: settings.backupFolderPath);
+    _usdExchangeRateController = TextEditingController(
+      text: settings.usdExchangeRate == settings.usdExchangeRate.roundToDouble()
+          ? settings.usdExchangeRate.toStringAsFixed(0)
+          : settings.usdExchangeRate.toString(),
+    );
     _selectedLogoIcon = settings.settings['store_logo_icon'] ?? 'storefront';
     _selectedCurrency = settings.currencySymbol;
     _selectedHomeScreenMode = settings.homeScreenMode;
@@ -210,11 +216,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _barcodePrinterController.dispose();
     _logoPathController.dispose();
     _backupFolderController.dispose();
+    _usdExchangeRateController.dispose();
     super.dispose();
   }
 
   void _saveSettings() async {
     final settingsProvider = context.read<SettingsProvider>();
+    final parsedRate = double.tryParse(_usdExchangeRateController.text.trim());
+    final validRate = (parsedRate != null && parsedRate > 0) ? parsedRate : settingsProvider.usdExchangeRate;
+    final rateStr = validRate == validRate.roundToDouble() ? validRate.toStringAsFixed(0) : validRate.toString();
 
     try {
       await settingsProvider.updateAllSettings({
@@ -222,6 +232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'store_address': _addressController.text.trim(),
         'store_phone': _phoneController.text.trim(),
         'currency_symbol': _selectedCurrency,
+        'usd_exchange_rate': rateStr,
         'home_screen_mode': _selectedHomeScreenMode,
         'receipt_header': _headerController.text.trim(),
         'receipt_footer': _footerController.text.trim(),
@@ -685,6 +696,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _barcodePrinterController.text = formatPrinterName(settings.barcodePrinter);
       _logoPathController.text = settings.storeLogoPath;
       _backupFolderController.text = settings.backupFolderPath;
+      _usdExchangeRateController.text = settings.usdExchangeRate == settings.usdExchangeRate.roundToDouble()
+          ? settings.usdExchangeRate.toStringAsFixed(0)
+          : settings.usdExchangeRate.toString();
       _selectedLogoIcon = settings.settings['store_logo_icon'] ?? 'storefront';
       _selectedCurrency = settings.currencySymbol;
       _selectedHomeScreenMode = settings.homeScreenMode;
@@ -2128,6 +2142,87 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                       ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Divider(color: isDark ? const Color(0xFF374151) : Colors.grey.shade200),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(Icons.currency_exchange_rounded, color: isDark ? const Color(0xFF34D399) : Colors.green.shade700, size: 22),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isEng
+                            ? 'USD Exchange Rate for Purchases & Supplier Payments (1\$ = ... IQD)'
+                            : 'سعر صرف الدولار للمشتريات وتسديد الموردين (1\$ = ... د.ع)',
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  isEng
+                      ? 'Used automatically when recording USD purchase invoices or paying USD supplier debts (deducted from IQD drawer & converted for item cost).'
+                      : 'يُستخدم تلقائياً عند شراء مواد بالدولار أو تسديد ديون الموردين بالدولار لتحويل كلفة المخزن وخصم المبلغ من الصندوق بالدينار العراقي.',
+                  style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.grey.shade700),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _usdExchangeRateController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: TextStyle(
+                          color: isDark ? Colors.white : Colors.black87,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: isEng ? '1 USD equals (IQD)' : 'سعر صرف كل 1 دولار (د.ع)',
+                          prefixIcon: const Icon(Icons.attach_money_rounded, color: Colors.green),
+                          suffixText: 'د.ع',
+                          filled: true,
+                          fillColor: isDark ? const Color(0xFF242F3E) : Colors.grey.shade50,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green.shade700,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(Icons.save_rounded, size: 18),
+                      label: Text(
+                        isEng ? 'Save Rate' : 'تثبيت سعر الصرف',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      onPressed: () async {
+                        final parsed = double.tryParse(_usdExchangeRateController.text.trim());
+                        if (parsed == null || parsed <= 0) {
+                          TopNotification.showWarning(
+                            context,
+                            isEng ? 'Please enter a valid exchange rate greater than 0.' : 'يرجى إدخال سعر صرف صالح أكبر من 0.',
+                          );
+                          return;
+                        }
+                        await context.read<SettingsProvider>().setUsdExchangeRate(parsed);
+                        if (!context.mounted) return;
+                        TopNotification.showSuccess(
+                          context,
+                          isEng
+                              ? 'Exchange rate saved: 1\$ = ${parsed.toStringAsFixed(0)} IQD'
+                              : 'تم تثبيت سعر الصرف بنجاح: 1\$ = ${parsed.toStringAsFixed(0)} د.ع',
+                        );
+                      },
                     ),
                   ],
                 ),
